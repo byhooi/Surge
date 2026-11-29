@@ -417,6 +417,44 @@ test("网络失败：报签到失败并带上原因", async () => {
   assert.match(result.notifications[0][2], /The request timed out/);
 });
 
+test("候选商场支持填名称：坂田万科广场 → G002Z008C0006", async () => {
+  const result = await run({
+    plazas: "坂田万科广场",
+    store: new Map([[STATE_KEY, JSON.stringify(state())]]),
+    replies: [json({ message: "OK", data: true }), rulesReply({ isSign: "Y" }), memberReply(133)],
+  });
+  assert.equal(result.calls[1].headers.plazaCode, BANTIAN);
+  assert.equal(result.notifications[0][1], "今日已签到");
+});
+
+test("候选商场支持名称反查：用 state.plazaNames 里见过的商场名", async () => {
+  const result = await run({
+    plazas: "深圳壹海城one mall",
+    store: new Map([[STATE_KEY, JSON.stringify(state({ plazaNames: { G002Z008C0009: "深圳壹海城one mall" } }))]]),
+    replies: [json({ message: "OK", data: true }), rulesReply({ isSign: "Y" }), memberReply(133)],
+  });
+  assert.equal(result.calls[1].headers.plazaCode, "G002Z008C0009");
+});
+
+test("候选商场可用逗号混填名称与代码", async () => {
+  const result = await run({
+    plazas: "龙城万科里,G002Z008C0006,G001Z003C0002",
+    store: new Map([[STATE_KEY, JSON.stringify(state())]]),
+    replies: [
+      json({ message: "OK", data: true }),
+      rulesReply({ isSign: "N", status: "N", point: null }),
+      rulesReply({ isSign: "N", status: "N", point: null }),
+      rulesReply({ isSign: "N", status: "Y", point: 8 }),
+      memberReply(128),
+      signReply({ message: "请求成功", data: "签到成功" }),
+      rulesReply({ isSign: "Y", point: null }),
+      memberReply(136),
+    ],
+  });
+  const sign = result.calls.filter((call) => call.url.indexOf("/signDay/sign") >= 0)[0];
+  assert.equal(sign.headers.plazaCode, OTHER_PLAZA);
+});
+
 test("自定义候选列表：BoxJS 配了就只探这些商场", async () => {
   const result = await run({
     store: new Map([[STATE_KEY, JSON.stringify(state())]]),

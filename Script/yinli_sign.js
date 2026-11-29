@@ -7,6 +7,14 @@ const PLAZAS_KEY = "byhooi_yinli_plazas";
 // 签到记录跨商场共享——同一天只能在其中一个商场签一次，所以这里把那几个候选商场都探一遍 rules，
 // 谁当天返回的 point（签到奖励积分）高就签谁；point 相同则按列表顺序取第一个。
 const DEFAULT_PLAZAS = ["G002Z008C0010", "G002Z008C0006"];
+
+// BoxJS 里除了 plazaCode 也允许直接填商场名称，内置这两个已知商场的别名。
+const PLAZA_ALIASES = {
+  "龙城万科里": "G002Z008C0010",
+  "深圳龙城万科里": "G002Z008C0010",
+  "坂田万科广场": "G002Z008C0006",
+  "深圳坂田万科广场": "G002Z008C0006",
+};
 const MAX_PLAZA_PROBES = 4;
 
 const ORIGIN = "https://crm.scpgroup.com.cn";
@@ -256,21 +264,32 @@ function candidatePlazas(state) {
     list.push(code);
   };
 
-  const configured = parsePlazaList($persistentStore.read(PLAZAS_KEY));
+  const configured = parsePlazaList($persistentStore.read(PLAZAS_KEY), state);
   (configured.length ? configured : DEFAULT_PLAZAS).forEach(push);
   push(state && state.plazaCode);
   ((state && state.plazas) || []).forEach(push);
   return list.slice(0, MAX_PLAZA_PROBES);
 }
 
-// BoxJS 里允许用逗号/空格分隔填多个 plazaCode。
-function parsePlazaList(raw) {
+// BoxJS 里允许填多个商场，用逗号分隔；填 plazaCode 或商场名称都行（名称里可能有空格，所以不能按空格切）。
+function parsePlazaList(raw, state) {
   const text = raw == null ? "" : String(raw).trim();
   if (!text) return [];
   return text
-    .split(/[,，\s]+/)
-    .map((item) => item.trim())
+    .split(/[,，;；\r\n]+/)
+    .map((item) => resolvePlazaInput(item, state))
     .filter(Boolean);
+}
+
+// 名称 → plazaCode：先查内置别名，再用抓包/查询过的 state.plazaNames 反查；都不中就按原样当代码用。
+function resolvePlazaInput(value, state) {
+  const text = value == null ? "" : String(value).trim();
+  if (!text) return "";
+  if (PLAZA_ALIASES[text]) return PLAZA_ALIASES[text];
+
+  const cache = (state && state.plazaNames) || {};
+  const hit = Object.keys(cache).filter((code) => String(cache[code]).trim() === text)[0];
+  return hit || text;
 }
 
 // 把所有候选商场都探一遍（rules 是只读接口），任何一个已签到就停——反正今天已经签过了。

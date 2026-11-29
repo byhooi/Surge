@@ -14,7 +14,7 @@ https://raw.githubusercontent.com/byhooi/Surge/main/boxjs/byhooi.boxjs.json
 | --- | --- | --- | --- |
 | 京东 Cookie 青龙同步 | `byhooi_jdcookie_ql` | `auto_sync_jdcookie_ql`、`jdCookieList`、`ql_url`、`ql_client_id`、`ql_client_secret` | 自动/手动同步 Cookie 到青龙 `JD_COOKIE` |
 | 京东 WSKEY 青龙同步 | `byhooi_wskey_ql` | `wskeyList`、`ql_url`、`ql_client_id`、`ql_client_secret` | 手动同步 WSKEY 到青龙 `JD_WSCK` |
-| 跳绳 | `byhooi_videourl` | `DEFAULT_REQUIRED_QUALIFIED_COUNT`、`QUALIFIED_THRESHOLD`、`EXCELLENT_THRESHOLD`、`videourl_logs` | 配置 `VideoUrl.js` 判定阈值；点「查看最新统计记录」按钮查看日志 |
+| 跳绳 | `byhooi_videourl` | `DEFAULT_REQUIRED_QUALIFIED_COUNT`、`QUALIFIED_THRESHOLD`、`EXCELLENT_THRESHOLD`、`videourl_logs` | 配置 `VideoUrl.js` 判定阈值；日志写入 `videourl_logs` 供捷径读取 |
 | 伴生活 Token 管理 | `bsh_token_manager` | `token` | 查看或手动修改 `bsh.js` 捕获的 Token |
 | 途虎养车 Token 管理 | `tuhu_token_manager` | `tuhu_token` | 查看或手动修改 `tuhu.js` 捕获的 Token |
 | 龙岗图书馆多账号签到 | `byhooi_lggov_sign` | `byhooi_lggov_accounts`、`byhooi_lggov_lock` | 查看/停用读者证账号、手动签到和续期；见 [使用说明](../docs/lggov_sign.md) |
@@ -92,7 +92,7 @@ node --test tests/jdcookie.test.cjs
 | `QUALIFIED_THRESHOLD` | `195` | 一分钟跳绳数达到该值计为合格 |
 | `EXCELLENT_THRESHOLD` | `200` | 一分钟跳绳数达到该值计为优秀 |
 
-安装 `Module/VideoUrl.sgmodule` 后，访问跳绳记录页面即可触发分析。最新结果会写入 `videourl_logs`；在“跳绳”应用里点「查看最新统计记录」按钮，会弹出通知显示内容。日志不在设置项里，保存参数不会写回它。
+安装 `Module/VideoUrl.sgmodule` 后，访问跳绳记录页面即可触发分析。最新结果会写入 `videourl_logs`，供「跳绳」捷径读取；该值不在 BoxJS 设置项里展示，保存参数不会写回它。
 
 ## Token 管理
 

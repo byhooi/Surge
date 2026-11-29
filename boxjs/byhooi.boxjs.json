@@ -426,6 +426,10 @@
       "name": "印享星签到",
       "author": "@byhooi",
       "repo": "https://github.com/byhooi/Surge",
+      "icons": [
+        "https://raw.githubusercontent.com/byhooi/Surge/main/icon/yxx.png",
+        "https://raw.githubusercontent.com/byhooi/Surge/main/icon/yxx.png"
+      ],
       "keys": [
         "byhooi_yinli_state",
         "byhooi_yinli_plazas"

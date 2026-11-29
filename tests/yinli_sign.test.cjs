@@ -1,0 +1,347 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const { test } = require("node:test");
+
+const source = fs.readFileSync(path.join(__dirname, "../Script/yinli_sign.js"), "utf8");
+const STATE_KEY = "byhooi_yinli_state";
+const OVERRIDE_KEY = "byhooi_yinli_plaza_override";
+
+const PLAZA = "G002Z008C0010";
+const MEMBER = "134680196343653635";
+const PHONE = "13800138000";
+
+// 2026-11-29 实机抓包的请求头（脱敏），抓取规则应只保留白名单内的字段。
+const HAR_HEADERS = {
+  Host: "crm.scpgroup.com.cn",
+  Connection: "keep-alive",
+  "Content-Length": "99",
+  plazaCode: PLAZA,
+  appid: "wxeee2a26f00bc7701",
+  appType: "0",
+  title: "%E5%8D%B0%E4%BA%AB%E6%98%9F",
+  openId: "o-1U348g-XAxzx-3L8lcCR9YuXA4",
+  plazzaCode: PLAZA,
+  shopId: "",
+  vUnionCode: "U001",
+  version: "20261126153040",
+  type: "0",
+  nonce: "46a10223",
+  sign: "7ded32e0a95d21318fcf6d31b48381fe5a36f6f3fe30affa014dafde66d3fe9d",
+  token: "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.test.token",
+  orgCode: PLAZA,
+  timestamp: "1795922253107",
+  sysType: "0",
+  memberId: MEMBER,
+  "content-type": "application/json",
+  phoneNumber: PHONE,
+  userId: "",
+  Cookie: "test-cookie-value",
+  "User-Agent": "TEST-UA",
+  Referer: "https://servicewechat.com/wxeee2a26f00bc7701/700/page-frame.html",
+};
+
+function state(overrides = {}) {
+  return Object.assign(
+    {
+      token: "test-token-value",
+      memberId: MEMBER,
+      phoneNumber: PHONE,
+      plazaCode: PLAZA,
+      headers: { "content-type": "application/json", appid: "wxeee2a26f00bc7701", appType: "0", version: "20261126153040" },
+      capturedAt: "2026-11-29T03:00:00.000Z",
+      version: "1.0.0",
+    },
+    overrides
+  );
+}
+
+function json(body, status = 200) {
+  return { response: { status }, body: JSON.stringify(Object.assign({ status }, body)) };
+}
+
+function rulesReply({ isSign = "N", status = "Y", point = 5 } = {}) {
+  return json({ message: "请求成功", data: { plazaCode: PLAZA, status, point, isSign } });
+}
+
+function memberReply(points, plazaName = "深圳印力中心") {
+  return json({ message: "请求成功", data: { points, plazaName } });
+}
+
+function signReply(body, status = 200) {
+  return json(body, status);
+}
+
+async function run({ store = new Map(), request, replies = [], keys = {}, clock = Date.UTC(2026, 10, 29, 3, 0, 0) } = {}) {
+  const notifications = [];
+  const logs = [];
+  const calls = [];
+  let doneCount = 0;
+  let finish;
+  const completed = new Promise((resolve) => { finish = resolve; });
+
+  class MockDate extends Date {
+    constructor(...args) { super(...(args.length ? args : [clock])); }
+    static now() { return clock; }
+  }
+
+  const context = {
+    Date: MockDate,
+    console: { log: (line) => logs.push(String(line)) },
+    $persistentStore: {
+      read: (key) => (keys[key] !== undefined ? keys[key] : store.has(key) ? store.get(key) : null),
+      write: (value, key) => { store.set(key, value); return true; },
+    },
+    $notification: { post: (...args) => notifications.push(args) },
+    $done: (value) => { doneCount += 1; finish(value); },
+    $httpClient: {
+      get: (options, callback) => {
+        calls.push(options);
+        const reply = replies[calls.length - 1];
+        if (!reply) throw new Error(`测试未配置第 ${calls.length} 个请求：${options.url}`);
+        callback(reply.error || null, reply.response, reply.body);
+      },
+      post: (options, callback) => {
+        calls.push(options);
+        const reply = replies[calls.length - 1];
+        if (!reply) throw new Error(`测试未配置第 ${calls.length} 个请求：${options.url}`);
+        callback(reply.error || null, reply.response, reply.body);
+      },
+    },
+  };
+  if (request) context.$request = request;
+
+  vm.runInNewContext(source, context, { timeout: 1000 });
+  await completed;
+  assert.equal(doneCount, 1, "$done 必须且只能调用一次");
+  return { store, notifications, logs, calls, saved: () => JSON.parse(store.get(STATE_KEY)) };
+}
+
+function captureRequest(headers = HAR_HEADERS, url = `https://crm.scpgroup.com.cn/yinli-minapp/api/v1/member?phoneNumber=${PHONE}`) {
+  return { url, method: "GET", headers: Object.assign({}, headers) };
+}
+
+/* ------------------------------ 抓取 ------------------------------ */
+
+test("抓取：保存 token/会员/商场，丢掉签名、时间戳与 Cookie", async () => {
+  const result = await run({ request: captureRequest() });
+  const saved = result.saved();
+
+  assert.equal(saved.token, HAR_HEADERS.token);
+  assert.equal(saved.memberId, MEMBER);
+  assert.equal(saved.phoneNumber, PHONE);
+  assert.equal(saved.plazaCode, PLAZA);
+  assert.equal(saved.headers.token, undefined);
+  assert.equal(saved.headers.sign, undefined);
+  assert.equal(saved.headers.nonce, undefined);
+  assert.equal(saved.headers.timestamp, undefined);
+  assert.equal(saved.headers.Cookie, undefined);
+  assert.equal(saved.headers["Content-Length"], undefined);
+  assert.equal(saved.headers["User-Agent"], "TEST-UA");
+  assert.equal(result.notifications.length, 1);
+  assert.equal(result.notifications[0][1], "已获取凭证");
+  assert.deepEqual(result.calls, []);
+});
+
+test("抓取：没有 token 的请求直接放行，不写库", async () => {
+  const headers = Object.assign({}, HAR_HEADERS);
+  delete headers.token;
+  const result = await run({ request: captureRequest(headers) });
+  assert.equal(result.store.has(STATE_KEY), false);
+  assert.equal(result.notifications.length, 0);
+});
+
+test("抓取：只有 token 没有会员参数时不写库", async () => {
+  const headers = Object.assign({}, HAR_HEADERS, { memberId: "", phoneNumber: "" });
+  delete headers.plazaCode;
+  delete headers.plazzaCode;
+  const result = await run({
+    request: captureRequest(headers, "https://crm.scpgroup.com.cn/yinli-minapp/api/v1/index/template"),
+  });
+  assert.equal(result.store.has(STATE_KEY), false);
+});
+
+test("抓取：凭证无变化时不重复通知", async () => {
+  const store = new Map([[STATE_KEY, JSON.stringify(state({ token: HAR_HEADERS.token }))]]);
+  const result = await run({ store, request: captureRequest() });
+  assert.equal(result.notifications.length, 0);
+  assert.equal(result.saved().token, HAR_HEADERS.token);
+});
+
+test("抓取：更换账号会通知", async () => {
+  const store = new Map([[STATE_KEY, JSON.stringify(state({ token: "old-token" }))]]);
+  const result = await run({ store, request: captureRequest() });
+  assert.equal(result.notifications.length, 1);
+  assert.equal(result.saved().token, HAR_HEADERS.token);
+});
+
+/* ------------------------------ 定时签到 ------------------------------ */
+
+test("缺少凭证：不发请求，给出操作指引", async () => {
+  const result = await run({});
+  assert.deepEqual(result.calls, []);
+  assert.equal(result.notifications.length, 1);
+  assert.equal(result.notifications[0][1], "缺少凭证");
+});
+
+test("缺少商场参数视为缺少凭证", async () => {
+  const result = await run({ store: new Map([[STATE_KEY, JSON.stringify(state({ plazaCode: "" }))]]) });
+  assert.deepEqual(result.calls, []);
+  assert.equal(result.notifications[0][1], "缺少凭证");
+});
+
+test("今日已签到：只查状态，不提交签到", async () => {
+  const result = await run({
+    store: new Map([[STATE_KEY, JSON.stringify(state())]]),
+    replies: [json({ message: "OK", data: true }), rulesReply({ isSign: "Y" }), memberReply(133)],
+  });
+
+  assert.equal(result.calls.length, 3);
+  assert.equal(result.calls.filter((call) => call.url.indexOf("/signDay/sign") >= 0).length, 0, "已签到不应再 POST 签到接口");
+  assert.equal(result.notifications[0][1], "今日已签到");
+  assert.match(result.notifications[0][2], /深圳印力中心/);
+});
+
+test("未签到：空 body 提交 → 复查已签 → 报签到成功并算积分差值", async () => {
+  const result = await run({
+    store: new Map([[STATE_KEY, JSON.stringify(state())]]),
+    replies: [
+      json({ message: "OK", data: true }), // token 续期
+      rulesReply({ isSign: "N" }), // 签到前
+      memberReply(128), // 签到前积分
+      signReply({ message: "请求成功", data: "签到成功" }), // 签到
+      rulesReply({ isSign: "Y", point: null }), // 复查
+      memberReply(133), // 签到后积分
+    ],
+  });
+
+  assert.equal(result.calls.length, 6);
+  const sign = result.calls[3];
+  assert.match(sign.url, /\/yinli-minapp\/api\/v1\/signDay\/sign\?memberId=134680196343653635$/);
+  assert.equal(sign.body, undefined, "签到请求必须不带 body，否则会被判 100001 非法请求");
+  assert.equal(sign.headers.token, "test-token-value");
+  assert.equal(sign.headers.memberId, MEMBER);
+  assert.equal(sign.headers.phoneNumber, PHONE);
+  assert.equal(sign.headers.appType, "0");
+  assert.equal(sign.headers.plazaCode, PLAZA);
+  assert.equal(sign.headers.plazzaCode, PLAZA);
+  assert.match(result.calls[2].url, /\/yinli-minapp\/api\/v1\/member\?phoneNumber=/);
+
+  assert.equal(result.notifications[0][1], "签到成功 ✅");
+  assert.match(result.notifications[0][2], /积分 133（\+5）/);
+  assert.equal(result.saved().lastSignDate, "2026-11-29");
+  assert.equal(result.saved().lastCheck, true);
+});
+
+test("服务端回「请勿重复签到」：报今日已签到，且不再复查", async () => {
+  const result = await run({
+    store: new Map([[STATE_KEY, JSON.stringify(state())]]),
+    replies: [
+      json({ message: "OK", data: true }),
+      rulesReply({ isSign: "N" }),
+      memberReply(133),
+      signReply({ message: "请勿重复签到", status: -2, data: null }, 200),
+    ],
+  });
+  assert.equal(result.calls.length, 4, "已重复签到不应再发复查请求");
+  assert.equal(result.notifications[0][1], "今日已签到");
+});
+
+test("状态查不到时仍然提交（宁多签不漏签）", async () => {
+  const result = await run({
+    store: new Map([[STATE_KEY, JSON.stringify(state())]]),
+    replies: [
+      json({ message: "OK", data: true }),
+      { response: { status: 500 }, body: "<html>gateway error</html>" },
+      memberReply(128),
+      signReply({ message: "请求成功", data: "签到成功" }),
+      rulesReply({ isSign: "Y" }),
+      memberReply(133),
+    ],
+  });
+  assert.equal(result.calls.length, 6);
+  assert.equal(result.notifications[0][1], "签到成功 ✅");
+});
+
+test("提交成功但复查仍未签：报签到未确认，不谎报成功", async () => {
+  const result = await run({
+    store: new Map([[STATE_KEY, JSON.stringify(state())]]),
+    replies: [
+      json({ message: "OK", data: true }),
+      rulesReply({ isSign: "N" }),
+      memberReply(128),
+      signReply({ message: "请求成功", data: "签到成功" }),
+      rulesReply({ isSign: "N" }),
+      memberReply(128),
+    ],
+  });
+  assert.equal(result.notifications[0][1], "签到未确认");
+  assert.match(result.notifications[0][2], /状态复查仍未签到/);
+});
+
+test("100001：判定 token 失效并提示重新抓取", async () => {
+  const result = await run({
+    store: new Map([[STATE_KEY, JSON.stringify(state())]]),
+    replies: [
+      json({ message: "OK", data: true }),
+      rulesReply({ isSign: "N" }),
+      memberReply(128),
+      signReply({ message: "非法请求", status: 100001, data: null }),
+    ],
+  });
+  assert.equal(result.notifications[0][1], "签到失败");
+  assert.match(result.notifications[0][2], /token 已失效/);
+});
+
+test("303：判定商场参数缺失", async () => {
+  const result = await run({
+    store: new Map([[STATE_KEY, JSON.stringify(state())]]),
+    replies: [
+      json({ message: "OK", data: true }),
+      rulesReply({ isSign: "N" }),
+      memberReply(128),
+      signReply({ message: "签到异常", status: 303, data: null }),
+    ],
+  });
+  assert.equal(result.notifications[0][1], "签到失败");
+  assert.match(result.notifications[0][2], /plazaCode/);
+});
+
+test("网络失败：报签到失败并带上原因", async () => {
+  const result = await run({
+    store: new Map([[STATE_KEY, JSON.stringify(state())]]),
+    replies: [
+      { error: "The request timed out." },
+      { error: "The request timed out." },
+      { error: "The request timed out." },
+      { error: "The request timed out." },
+    ],
+  });
+  assert.equal(result.notifications[0][1], "签到失败");
+  assert.match(result.notifications[0][2], /The request timed out/);
+});
+
+test("商场覆盖：BoxJS 覆盖值优先于抓包商场", async () => {
+  const result = await run({
+    store: new Map([[STATE_KEY, JSON.stringify(state())]]),
+    keys: { [OVERRIDE_KEY]: "OVERRIDE_PLAZA" },
+    replies: [
+      json({ message: "OK", data: true }),
+      rulesReply({ isSign: "Y" }),
+      memberReply(133),
+    ],
+  });
+  assert.equal(result.calls[1].headers.plazaCode, "OVERRIDE_PLAZA");
+  assert.equal(result.calls[1].headers.plazzacode, undefined);
+  assert.equal(result.calls[1].headers.plazzaCode, "OVERRIDE_PLAZA");
+});
+
+test("日志与通知不出现完整 token", async () => {
+  const result = await run({
+    store: new Map([[STATE_KEY, JSON.stringify(state({ token: "abcdefghijklmnopqrstuvwxyz" }))]]),
+    replies: [json({ message: "OK", data: true }), rulesReply({ isSign: "Y" }), memberReply(133)],
+  });
+  const text = result.logs.join("\n") + JSON.stringify(result.notifications);
+  assert.equal(text.includes("abcdefghijklmnopqrstuvwxyz"), false);
+});

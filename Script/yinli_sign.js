@@ -57,6 +57,7 @@ const HEADER_WHITELIST = [
 const HEADER_BLACKLIST = ["host", "connection", "content-length", "accept-encoding", "cookie", "sign", "nonce", "timestamp", "token", "memberid", "phonenumber", "plazacode", "plazzacode"];
 
 const ALREADY_SIGNED_PATTERN = /请勿重复签到|已签到|已经签到|重复签到|今日已签|already\s*sign/i;
+const RATE_LIMIT_PATTERN = /操作太频繁|过于频繁|稍后再试|请稍候|too many requests|rate limit/i;
 const TOKEN_INVALID_PATTERN = /非法请求|未登录|请登录|登录已|授权|token/i;
 
 if (typeof $request !== "undefined") {
@@ -397,15 +398,20 @@ function classifySign(sign) {
   if (sign.error) return { ok: false, message: `网络请求失败：${sign.error}` };
   const json = sign.json || {};
   const message = String(json.message || "").trim();
-  // 接口没有业务 code，status=200 即视为已受理；是否真的签上由后续复查判定。
-  if (json.status === 200) return { ok: true };
+  // 先把业务语义判完，再看 status：限流也可能回 200 或别的 envelope。
   if (json.status === -2 || ALREADY_SIGNED_PATTERN.test(message)) return { ok: true, alreadySigned: true };
+  // 限流与凭证失效是两回事：提示稍后重试，不要再连着重跑。
+  if (RATE_LIMIT_PATTERN.test(message)) {
+    return { ok: false, message: `服务端限流（${message}），过一会儿再手动运行一次` };
+  }
   if (json.status === 100001) {
     return { ok: false, message: "token 已失效（服务端返回 100001），请重新打开小程序抓取" };
   }
   if (json.status === 303) {
     return { ok: false, message: "签到异常（服务端返回 303）：商场参数 plazaCode 缺失或不匹配，请重新打开要签到的小程序页面后重试" };
   }
+  // 接口没有业务 code，status=200 即视为已受理；是否真的签上由后续复查判定。
+  if (json.status === 200) return { ok: true };
   if (TOKEN_INVALID_PATTERN.test(message)) {
     return { ok: false, message: `token 已失效（${message}），请重新打开小程序抓取` };
   }

@@ -423,6 +423,22 @@ test("100001：判定 token 失效并提示重新抓取", async () => {
   assert.match(result.notifications[0][2], /token 已失效/);
 });
 
+test("操作太频繁：判定限流并提示稍后重试，不误报 token 失效", async () => {
+  const result = await run({
+    store: new Map([[STATE_KEY, JSON.stringify(state())]]),
+    replies: [
+      json({ message: "OK", data: true }),
+      rulesReply({ isSign: "N" }),
+      memberReply(128),
+      json({ message: "操作太频繁，请稍后再试", status: 500, data: null }, 500),
+    ],
+  });
+  assert.equal(result.notifications[0][1], "签到失败");
+  assert.match(result.notifications[0][2], /服务端限流/);
+  assert.match(result.notifications[0][2], /过一会儿再手动运行/);
+  assert.equal(/token 已失效/.test(result.notifications[0][2]), false);
+});
+
 test("303：判定商场参数缺失", async () => {
   const result = await run({
     store: new Map([[STATE_KEY, JSON.stringify(state())]]),

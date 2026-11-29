@@ -150,16 +150,17 @@
       ]
     },
     {
-      "id": "byhooi_videourl_config",
-      "name": "跳绳参数",
+      "id": "byhooi_videourl",
+      "name": "跳绳",
       "keys": [
         "DEFAULT_REQUIRED_QUALIFIED_COUNT",
         "QUALIFIED_THRESHOLD",
-        "EXCELLENT_THRESHOLD"
+        "EXCELLENT_THRESHOLD",
+        "videourl_logs"
       ],
       "descs_html": [
-        "<h4 align=\"center\">配置 Script/VideoUrl.js 的默认判定阈值</h4>",
-        "<p>根据实际需求调整默认合格次数、达标阈值和优秀阈值。</p>"
+        "<h4 align=\"center\">跳绳参数与 Script/VideoUrl.js 运行日志</h4>",
+        "<p>上半部分配置判定阈值，下半部分为脚本自动更新的最新统计结果。</p>"
       ],
       "settings": [
         {
@@ -182,26 +183,7 @@
           "val": 200,
           "type": "number",
           "desc": "对应 EXCELLENT_THRESHOLD，一分钟跳绳数达到该值计为优秀。"
-        }
-      ],
-      "author": "@byhooi",
-      "repo": "https://github.com/byhooi/Surge",
-      "icons": [
-        "https://raw.githubusercontent.com/byhooi/Surge/main/icon/tiaosheng.png",
-        "https://raw.githubusercontent.com/byhooi/Surge/main/icon/tiaosheng.png"
-      ]
-    },
-    {
-      "id": "byhooi_videourl_logs",
-      "name": "跳绳日志",
-      "keys": [
-        "videourl_logs"
-      ],
-      "descs_html": [
-        "<h4 align=\"center\">Script/VideoUrl.js 的运行日志记录</h4>",
-        "<p>⚠️ 此区域由脚本自动更新，每次运行覆盖为最新统计结果。</p>"
-      ],
-      "settings": [
+        },
         {
           "id": "videourl_logs",
           "name": "最新统计记录",
@@ -209,7 +191,7 @@
           "type": "textarea",
           "autoGrow": true,
           "rows": 8,
-          "desc": "脚本自动生成的最新统计日志，包含考核结果、总跳绳数、总时间、视频链接等信息"
+          "desc": "由脚本自动写入，每次运行覆盖。包含考核结果、总跳绳数、总时间、视频链接等信息，只用于查看。"
         }
       ],
       "author": "@byhooi",

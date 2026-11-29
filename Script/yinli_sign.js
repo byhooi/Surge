@@ -1,13 +1,19 @@
 const SCRIPT_NAME = "印享星签到";
-const SCRIPT_VERSION = "1.0.0";
+const SCRIPT_VERSION = "1.1.0";
 const STATE_KEY = "byhooi_yinli_state";
 const PLAZA_OVERRIDE_KEY = "byhooi_yinli_plaza_override";
+
+// 不是每个印力商场都开签到活动：抓包里 G002Z008C0010（龙城万科里）status=Y、有 5 积分奖励，
+// 深圳印力中心的 status=N。所以默认固定签龙城万科里，抓包商场只作兜底候选。
+const DEFAULT_PLAZA = "G002Z008C0010";
+const MAX_PLAZA_PROBES = 3;
 
 const ORIGIN = "https://crm.scpgroup.com.cn";
 const PATH_SIGN = "/yinli-minapp/api/v1/signDay/sign";
 const PATH_RULES = "/yinli-minapp/api/v1/signDay/rules";
 const PATH_MEMBER = "/yinli-minapp/api/v1/member";
 const PATH_REFRESH = "/yinli-minapp/api/v1/login/wechat/user/authorizations";
+const PATH_PLAZA = "/yinli-minapp/api/v1/square/plazaInfo";
 
 // 抓包结论（2026-11-29 印享星小程序 HAR）：
 // 1. 小程序对带请求体的 POST 会先做 AES 加密并附上 nonce/timestamp/sign，伪造签名或重放过期签名都会被判 100001 非法请求。
@@ -78,6 +84,7 @@ function captureRequest() {
   const next = Object.assign({}, previous || {}, {
     token,
     memberId,
+    plazas: mergePlazas(previous && previous.plazas, plazaCode),
     phoneNumber: phoneNumber || (previous && previous.phoneNumber) || "",
     plazaCode,
     headers: pickHeaders(headers),
@@ -136,75 +143,152 @@ function runSignIn() {
   }
 
   const deadline = Date.now() + TOTAL_BUDGET_MS;
-  log(`v${SCRIPT_VERSION} 开始，memberId=${maskValue(state.memberId)}，plaza=${effectivePlaza(state)}`);
+  log(`v${SCRIPT_VERSION} 开始，memberId=${maskValue(state.memberId)}`);
 
   // 与小程序启动时一致：带 refreshFlag=1 续期，失败不影响签到。
-  sendGet(state, `${PATH_REFRESH}?memberId=${encodeURIComponent(state.memberId)}&refreshFlag=1`, CHECK_TIMEOUT, (refresh) => {
+  sendGet(state, DEFAULT_PLAZA, `${PATH_REFRESH}?memberId=${encodeURIComponent(state.memberId)}&refreshFlag=1`, CHECK_TIMEOUT, (refresh) => {
     if (refresh.error || !refresh.json) log(`token 续期未成功：${refresh.error || preview(refresh.text)}`);
     else log(`token 续期返回：${preview(refresh.text)}`);
 
-    checkRules(state, (check) => {
-      if (check.signed === true) {
-        getMember(state, (member) => {
-          const summary = buildSummary("今日已签到", check, member, state);
-          finish(summary, { lastCheck: true, lastSignDate: todayInChina(), checkedBeforeSign: true }, "今日已签到", summary);
-        });
+    choosePlaza(state, (choice) => {
+      resolvePlazaName(state, choice.plaza, (plazaName) => {
+        runSignForPlaza(state, choice, plazaName || choice.plaza, deadline);
+      });
+    });
+  });
+}
+
+function runSignForPlaza(state, choice, plazaLabel, deadline) {
+  const plaza = choice.plaza;
+  const check = choice.rules || { signed: null, activityEnabled: null, rewardPoint: 0, error: choice.error || "" };
+  log(`目标商场：${plazaLabel}（${plaza}，isSign=${check.signed}，活动开启=${check.activityEnabled}）`);
+
+  if (check.signed === true) {
+    getMember(state, plaza, (member) => {
+      const summary = buildSummary("今日已签到", check, member, plazaLabel);
+      finish(
+        summary,
+        { lastCheck: true, lastSignDate: todayInChina(), checkedBeforeSign: true, plazaCode: plaza },
+        "今日已签到",
+        summary
+      );
+    });
+    return;
+  }
+
+  if (check.error) log(`状态查询失败，仍继续签到：${check.error}`);
+  if (check.activityEnabled === false) log(`商场 ${plaza} 签到活动未开启（status=N），仍尝试提交`);
+
+  getMember(state, plaza, (before) => {
+    sendPost(state, plaza, `${PATH_SIGN}?memberId=${encodeURIComponent(state.memberId)}`, SIGN_TIMEOUT, (sign) => {
+      const outcome = classifySign(sign);
+      if (!outcome.ok) {
+        finish(
+          `失败：${outcome.message}`,
+          { lastCheck: check.signed, plazaCode: plaza, lastResult: outcome.message },
+          "签到失败",
+          outcome.message
+        );
+        return;
+      }
+      log(`签到请求返回：${preview(sign.text)}`);
+      if (outcome.alreadySigned) {
+        const summary = buildSummary("今日已签到", check, before, plazaLabel);
+        finish(summary, { lastCheck: true, lastSignDate: todayInChina(), plazaCode: plaza }, "今日已签到", summary);
         return;
       }
 
-      if (check.signed === null && check.error) {
-        log(`状态查询失败，仍继续签到：${check.error}`);
+      if (Date.now() > deadline) {
+        const message = "签到请求已提交，但超出时间预算未复查，请在小程序确认。";
+        finish(message, { lastCheck: null, lastSignDate: todayInChina(), plazaCode: plaza }, "签到已提交", message);
+        return;
       }
-      if (check.activityEnabled === false) {
-        log(`商场 ${effectivePlaza(state)} 签到活动未开启（status=N），仍尝试提交`);
-      }
 
-      getMember(state, (before) => {
-        sendPost(state, `${PATH_SIGN}?memberId=${encodeURIComponent(state.memberId)}`, SIGN_TIMEOUT, (sign) => {
-          const outcome = classifySign(sign);
-          if (!outcome.ok) {
-            finish(`失败：${outcome.message}`, { lastCheck: check.signed, lastResult: outcome.message }, "签到失败", outcome.message);
+      // 复查 + 取最新积分：只有当服务端确实记为已签时才报「签到成功」。
+      checkRules(state, plaza, (verify) => {
+        getMember(state, plaza, (after) => {
+          const beforePoints = readPoints(before);
+          const afterPoints = readPoints(after);
+          const gained = beforePoints != null && afterPoints != null ? afterPoints - beforePoints : 0;
+          if (verify.signed === true) {
+            const summary = buildSummary("签到成功", verify, after, plazaLabel, gained);
+            finish(summary, { lastCheck: true, lastSignDate: todayInChina(), plazaCode: plaza }, "签到成功 ✅", summary);
             return;
           }
-          log(`签到请求返回：${preview(sign.text)}`);
-          if (outcome.alreadySigned) {
-            const summary = buildSummary("今日已签到", check, before, state);
-            finish(summary, { lastCheck: true, lastSignDate: todayInChina() }, "今日已签到", summary);
-            return;
-          }
-
-          if (Date.now() > deadline) {
-            const message = "签到请求已提交，但超出时间预算未复查，请在小程序确认。";
-            finish(message, { lastCheck: null, lastSignDate: todayInChina() }, "签到已提交", message);
-            return;
-          }
-
-          // 复查 + 取最新积分：只有当服务端确实记为已签时才报「签到成功」。
-          checkRules(state, (verify) => {
-            getMember(state, (after) => {
-              const beforePoints = readPoints(before);
-              const afterPoints = readPoints(after);
-              const gained =
-                beforePoints != null && afterPoints != null ? afterPoints - beforePoints : 0;
-              if (verify.signed === true) {
-                const summary = buildSummary("签到成功", verify, after, state, gained);
-                finish(summary, { lastCheck: true, lastSignDate: todayInChina() }, "签到成功 ✅", summary);
-                return;
-              }
-              const reason = verify.error ? `复查失败（${verify.error}）` : `状态复查仍未签到`;
-              const message = `签到请求已提交，但${reason}，请稍后在小程序确认。`;
-              finish(message, { lastCheck: verify.signed, lastSignDate: todayInChina() }, "签到未确认", message);
-            });
-          });
+          const reason = verify.error ? `复查失败（${verify.error}）` : "状态复查仍未签到";
+          const message = `签到请求已提交，但${reason}，请稍后在小程序确认。`;
+          finish(message, { lastCheck: verify.signed, lastSignDate: todayInChina(), plazaCode: plaza }, "签到未确认", message);
         });
       });
     });
   });
 }
 
-function checkRules(state, callback) {
+// 商场名称只在第一次用到时请求一次，之后走 state.plazaNames 缓存。
+function resolvePlazaName(state, plaza, callback) {
+  const cache = (state && state.plazaNames) || {};
+  if (cache[plaza]) {
+    callback(cache[plaza]);
+    return;
+  }
+  sendGet(state, plaza, `${PATH_PLAZA}?plazaCode=${encodeURIComponent(plaza)}&appType=0`, CHECK_TIMEOUT, (result) => {
+    const data = result.json && result.json.data;
+    const name = data && typeof data === "object" ? String(data.plazaName || "").trim() : "";
+    if (!name) {
+      callback("");
+      return;
+    }
+    const nextCache = Object.assign({}, cache);
+    nextCache[plaza] = name;
+    patchState({ plazaNames: nextCache });
+    callback(name);
+  });
+}
+
+// 候选商场顺序：BoxJS 覆盖 > 龙城万科里 > 抓包时所在商场 > 抓包里见过的其它商场。
+// 不是每个商场都有签到活动，所以按顺序探一次 rules，命中「已签到 / 活动已开启」就停。
+function candidatePlazas(state) {
+  const override = $persistentStore.read(PLAZA_OVERRIDE_KEY);
+  const text = override == null ? "" : String(override).trim();
+  if (text) return [text];
+
+  const list = [];
+  const push = (value) => {
+    const code = value == null ? "" : String(value).trim();
+    if (!code || list.indexOf(code) >= 0) return;
+    list.push(code);
+  };
+  push(DEFAULT_PLAZA);
+  push(state && state.plazaCode);
+  ((state && state.plazas) || []).forEach(push);
+  return list.slice(0, MAX_PLAZA_PROBES);
+}
+
+function choosePlaza(state, callback) {
+  const list = candidatePlazas(state);
+  const probed = [];
+  const next = (index) => {
+    if (index >= list.length) {
+      const last = probed[probed.length - 1];
+      callback({ plaza: last ? last.plaza : DEFAULT_PLAZA, rules: last ? last.rules : null, probed });
+      return;
+    }
+    const plaza = list[index];
+    checkRules(state, plaza, (rules) => {
+      probed.push({ plaza, rules });
+      if (rules.signed === true || rules.activityEnabled === true) {
+        callback({ plaza, rules, probed });
+        return;
+      }
+      next(index + 1);
+    });
+  };
+  next(0);
+}
+
+function checkRules(state, plaza, callback) {
   const url = `${PATH_RULES}?memberId=${encodeURIComponent(state.memberId)}&phoneNumber=${encodeURIComponent(state.phoneNumber || "")}`;
-  sendGet(state, url, CHECK_TIMEOUT, (result) => {
+  sendGet(state, plaza, url, CHECK_TIMEOUT, (result) => {
     const data = result.json && result.json.data;
     if (!data || typeof data !== "object") {
       callback({
@@ -225,12 +309,25 @@ function checkRules(state, callback) {
   });
 }
 
-function getMember(state, callback) {
+function getMember(state, plaza, callback) {
   const url = `${PATH_MEMBER}?phoneNumber=${encodeURIComponent(state.phoneNumber || "")}`;
-  sendGet(state, url, CHECK_TIMEOUT, (result) => {
+  sendGet(state, plaza, url, CHECK_TIMEOUT, (result) => {
     const data = result.json && result.json.data;
     callback(data && typeof data === "object" ? data : null);
   });
+}
+
+// 抓包时会先后经过多个商场，把它们记下来当兜底候选。
+function mergePlazas(previous, plazaCode) {
+  const list = [];
+  const push = (value) => {
+    const code = value == null ? "" : String(value).trim();
+    if (!code || list.indexOf(code) >= 0) return;
+    list.push(code);
+  };
+  (Array.isArray(previous) ? previous : []).forEach(push);
+  push(plazaCode);
+  return list.slice(-5);
 }
 
 function classifySign(sign) {
@@ -253,9 +350,9 @@ function classifySign(sign) {
   return { ok: false, message: `status ${json.status == null ? "未知" : json.status}：${message || preview(sign.text)}` };
 }
 
-function buildSummary(headline, check, member, state, gained) {
+function buildSummary(headline, check, member, plazaLabel, gained) {
   const lines = [headline];
-  const plaza = (member && member.plazaName) || effectivePlaza(state);
+  const plaza = plazaLabel;
   const points = readPoints(member);
   const parts = [];
   if (plaza) parts.push(plaza);
@@ -281,9 +378,8 @@ function finish(logMessage, patch, title, body) {
 
 /* ------------------------------ 请求 ------------------------------ */
 
-function buildHeaders(state) {
+function buildHeaders(state, plazaCode) {
   const headers = Object.assign({}, (state && state.headers) || {});
-  const plazaCode = effectivePlaza(state);
   // 服务端按 header 校验，缺一个都会 401/303，这里保证关键项一定存在。
   headers.token = state.token;
   headers.memberId = state.memberId;
@@ -300,27 +396,19 @@ function buildHeaders(state) {
   return headers;
 }
 
-// 签到的商场由 header 里的 plazaCode 决定，默认用抓包时的商场；
-// 想换商场又不想重新抓包时，用 BoxJS 的「商场代码覆盖」填目标 plazaCode。
-function effectivePlaza(state) {
-  const override = $persistentStore.read(PLAZA_OVERRIDE_KEY);
-  const text = override == null ? "" : String(override).trim();
-  return text || (state && state.plazaCode) || "";
-}
-
-function sendGet(state, path, timeoutSeconds, callback) {
+function sendGet(state, plazaCode, path, timeoutSeconds, callback) {
   const url = ORIGIN + path;
-  log(`→ GET ${truncate(path, 120)}`);
-  $httpClient.get({ url, headers: buildHeaders(state), timeout: timeoutSeconds }, (error, response, data) => {
+  log(`→ GET [${plazaCode}] ${truncate(path, 120)}`);
+  $httpClient.get({ url, headers: buildHeaders(state, plazaCode), timeout: timeoutSeconds }, (error, response, data) => {
     callback(wrapResponse(error, response, data));
   });
 }
 
 // 关键：不传 body。带 body 但签名不符会被判 100001 非法请求。
-function sendPost(state, path, timeoutSeconds, callback) {
+function sendPost(state, plazaCode, path, timeoutSeconds, callback) {
   const url = ORIGIN + path;
-  log(`→ POST ${truncate(path, 120)}（空 body）`);
-  $httpClient.post({ url, headers: buildHeaders(state), timeout: timeoutSeconds }, (error, response, data) => {
+  log(`→ POST [${plazaCode}] ${truncate(path, 120)}（空 body）`);
+  $httpClient.post({ url, headers: buildHeaders(state, plazaCode), timeout: timeoutSeconds }, (error, response, data) => {
     callback(wrapResponse(error, response, data));
   });
 }

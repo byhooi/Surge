@@ -8,7 +8,8 @@ const source = fs.readFileSync(path.join(__dirname, "../Script/yinli_sign.js"), 
 const STATE_KEY = "byhooi_yinli_state";
 const OVERRIDE_KEY = "byhooi_yinli_plaza_override";
 
-const PLAZA = "G002Z008C0010";
+const PLAZA = "G002Z008C0010"; // 龙城万科里，唯一已知开启签到活动的商场
+const OTHER_PLAZA = "G001Z003C0002"; // 抓包里的另一个商场（深圳印力中心，status=N）
 const MEMBER = "134680196343653635";
 const PHONE = "13800138000";
 
@@ -73,10 +74,18 @@ function signReply(body, status = 200) {
   return json(body, status);
 }
 
-async function run({ store = new Map(), request, replies = [], keys = {}, clock = Date.UTC(2026, 10, 29, 3, 0, 0) } = {}) {
+async function run({
+  store = new Map(),
+  request,
+  replies = [],
+  keys = {},
+  plazaNames = {},
+  clock = Date.UTC(2026, 10, 29, 3, 0, 0),
+} = {}) {
   const notifications = [];
   const logs = [];
   const calls = [];
+  const plazaInfoCalls = [];
   let doneCount = 0;
   let finish;
   const completed = new Promise((resolve) => { finish = resolve; });
@@ -97,6 +106,14 @@ async function run({ store = new Map(), request, replies = [], keys = {}, clock 
     $done: (value) => { doneCount += 1; finish(value); },
     $httpClient: {
       get: (options, callback) => {
+        // 商场名称查询自动应答，不占用 replies 序号，避免每个用例都要为它排队。
+        if (options.url.indexOf("/square/plazaInfo") >= 0) {
+          plazaInfoCalls.push(options.url);
+          const code = decodeURIComponent(String(options.url).split("plazaCode=")[1] || "");
+          const data = { plazaCode: code, plazaName: plazaNames[code] || "测试商场" };
+          callback(null, { status: 200 }, JSON.stringify({ status: 200, message: "请求成功", data }));
+          return;
+        }
         calls.push(options);
         const reply = replies[calls.length - 1];
         if (!reply) throw new Error(`测试未配置第 ${calls.length} 个请求：${options.url}`);
@@ -115,7 +132,7 @@ async function run({ store = new Map(), request, replies = [], keys = {}, clock 
   vm.runInNewContext(source, context, { timeout: 1000 });
   await completed;
   assert.equal(doneCount, 1, "$done 必须且只能调用一次");
-  return { store, notifications, logs, calls, saved: () => JSON.parse(store.get(STATE_KEY)) };
+  return { store, notifications, logs, calls, plazaInfoCalls, saved: () => JSON.parse(store.get(STATE_KEY)) };
 }
 
 function captureRequest(headers = HAR_HEADERS, url = `https://crm.scpgroup.com.cn/yinli-minapp/api/v1/member?phoneNumber=${PHONE}`) {
@@ -139,6 +156,7 @@ test("抓取：保存 token/会员/商场，丢掉签名、时间戳与 Cookie",
   assert.equal(saved.headers.Cookie, undefined);
   assert.equal(saved.headers["Content-Length"], undefined);
   assert.equal(saved.headers["User-Agent"], "TEST-UA");
+  assert.deepEqual(saved.plazas, [PLAZA]);
   assert.equal(result.notifications.length, 1);
   assert.equal(result.notifications[0][1], "已获取凭证");
   assert.deepEqual(result.calls, []);
@@ -176,6 +194,67 @@ test("抓取：更换账号会通知", async () => {
   assert.equal(result.saved().token, HAR_HEADERS.token);
 });
 
+/* ------------------------------ 商场选择 ------------------------------ */
+
+test("默认签龙城万科里，即使抓包商场是别处", async () => {
+  const result = await run({
+    store: new Map([[STATE_KEY, JSON.stringify(state({ plazaCode: OTHER_PLAZA, plazas: [OTHER_PLAZA] }))]]),
+    replies: [
+      json({ message: "OK", data: true }),
+      rulesReply({ isSign: "N" }),
+      memberReply(128),
+      signReply({ message: "请求成功", data: "签到成功" }),
+      rulesReply({ isSign: "Y", point: null }),
+      memberReply(133),
+    ],
+  });
+  // 龙城万科里命中活动开启即停止探测，不需要去探 OTHER_PLAZA
+  assert.equal(result.calls.length, 6);
+  assert.equal(result.calls[1].headers.plazaCode, PLAZA);
+  assert.equal(result.calls[1].headers.orgCode, PLAZA);
+  assert.equal(result.calls[3].headers.plazaCode, PLAZA);
+  assert.equal(result.notifications[0][1], "签到成功 ✅");
+});
+
+test("默认商场活动未开启时，探测到抓包商场有活动并签在该商场", async () => {
+  const result = await run({
+    store: new Map([[STATE_KEY, JSON.stringify(state({ plazaCode: OTHER_PLAZA, plazas: [OTHER_PLAZA] }))]]),
+    replies: [
+      json({ message: "OK", data: true }), // 续期
+      rulesReply({ isSign: "N", status: "N", point: null }), // 龙城万科里：活动未开启
+      rulesReply({ isSign: "N", status: "Y", point: 3 }), // 抓包商场：有活动
+      memberReply(128), // 积分
+      signReply({ message: "请求成功", data: "签到成功" }),
+      rulesReply({ isSign: "Y", status: "Y", point: null }),
+      memberReply(131),
+    ],
+  });
+  const sign = result.calls[4];
+  assert.equal(sign.url.indexOf("/signDay/sign") > 0, true);
+  assert.equal(sign.headers.plazaCode, OTHER_PLAZA);
+  assert.equal(result.notifications[0][1], "签到成功 ✅");
+  assert.match(result.notifications[0][2], /积分 131（\+3）/);
+});
+
+test("商场名称只查一次，之后走 state.plazaNames 缓存", async () => {
+  const first = await run({
+    store: new Map([[STATE_KEY, JSON.stringify(state())]]),
+    plazaNames: { [PLAZA]: "深圳龙城万科里" },
+    replies: [json({ message: "OK", data: true }), rulesReply({ isSign: "Y" }), memberReply(133)],
+  });
+  assert.equal(first.plazaInfoCalls.length, 1);
+  assert.equal(first.saved().plazaNames[PLAZA], "测试商场");
+  assert.match(first.notifications[0][2], /测试商场/);
+
+  // 第二次用落库的 state 跑，不应再请求 plazaInfo
+  const second = await run({
+    store: new Map([[STATE_KEY, JSON.stringify(first.saved())]]),
+    replies: [json({ message: "OK", data: true }), rulesReply({ isSign: "Y" }), memberReply(133)],
+  });
+  assert.equal(second.plazaInfoCalls.length, 0);
+  assert.match(second.notifications[0][2], /测试商场/);
+});
+
 /* ------------------------------ 定时签到 ------------------------------ */
 
 test("缺少凭证：不发请求，给出操作指引", async () => {
@@ -200,7 +279,7 @@ test("今日已签到：只查状态，不提交签到", async () => {
   assert.equal(result.calls.length, 3);
   assert.equal(result.calls.filter((call) => call.url.indexOf("/signDay/sign") >= 0).length, 0, "已签到不应再 POST 签到接口");
   assert.equal(result.notifications[0][1], "今日已签到");
-  assert.match(result.notifications[0][2], /深圳印力中心/);
+  assert.match(result.notifications[0][2], /测试商场/);
 });
 
 test("未签到：空 body 提交 → 复查已签 → 报签到成功并算积分差值", async () => {

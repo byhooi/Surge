@@ -67,6 +67,20 @@ POST /yinli-minapp/api/v1/signDay/sign?memberId=...   （无 body、无 sign/non
 
 注意：`token` 非法时服务端同样返回 `100001 非法请求`，与「签名非法」的响应完全一致，无法从状态码区分，只能靠上下文（本模块只在空 body 请求上遇到即判 token 失效）。
 
+## 商场选择：默认龙城万科里
+
+不是每个印力商场都开签到活动：抓包里 `G002Z008C0010`（深圳龙城万科里）`status=Y`、`point=5`，而深圳印力中心 `status=N`、`point=null`。小程序**默认打开的是印力中心**，只有手动切到龙城万科里才有签到入口，所以抓包里的 `plazaCode` 往往是印力中心，不能直接拿来签到。
+
+候选顺序（`candidatePlazas`）：
+
+```text
+BoxJS 商场覆盖  >  DEFAULT_PLAZA（G002Z008C0010 龙城万科里）  >  抓包商场  >  抓包里见过的其它商场
+```
+
+- 未填覆盖时，先用 `rules` 探龙城万科里：命中「`status=Y` 活动已开启」或「`isSign=Y` 已签到」就停，不再探后面的。
+- 若龙城万科里活动关闭（`status=N`），才继续探抓包商场，最多探 3 个；全都不开活动时退回最后一个仍然提交（宁多签不漏签）。
+- 商场名称（通知里显示）通过 `/api/v1/square/plazaInfo?plazaCode=<code>&appType=0` 查一次，结果缓存在 `state.plazaNames`，之后不再请求。注意 `appType=0` 是必填查询参数，缺失会返回 `304 小程序类型为空`。
+
 ## 签到是「按会员按天」，不是按商场
 
 抓包里先后访问了两个商场（`G002Z008C0010`、`G001Z003C0002`，后者为深圳印力中心）：
@@ -75,20 +89,22 @@ POST /yinli-minapp/api/v1/signDay/sign?memberId=...   （无 body、无 sign/non
 - 但对 `G001Z003C0002` 发空 body 签到请求，返回的也是 `请勿重复签到`。
 - 会员积分从 128 变为 133（+5），与 `rules` 里的 `point=5` 一致。
 
-即：**同一会员同一天只能签一次，积分只加一次**；`rules` 的 `isSign` 是按商场各自记录的展示位，`status` 是该商场签到活动是否开启（`Y`/`N`），与能否签到无关。
+即：**同一会员同一天只能签一次，积分只加一次**；`rules` 的 `isSign` 是按商场各自记录的展示位，`status` 是该商场签到活动是否开启（`Y`/`N`），与能否签到无关——这个字段只用来挑「签哪个商场」，不参与成败判定。
 
 ## 执行流程
 
 | 步骤 | 请求 | 判定 | 结果 |
 | --- | --- | --- | --- |
 | 0. 令牌续期 | `GET /api/v1/login/wechat/user/authorizations?memberId=..&refreshFlag=1` | 忽略失败 | 与小程序启动时行为一致，仅用于续期 |
-| 1. 查状态 | `GET /api/v1/signDay/rules` | `data.isSign == "Y"` | 通知「今日已签到」，**不提交** |
-| 2. 取积分 | `GET /api/v1/member?phoneNumber=..` | 取 `data.points`、`data.plazaName` | 失败则不影响签到 |
-| 3. 签到 | `POST /api/v1/signDay/sign`（**空 body**） | `status=200` / `-2` | 继续复查 |
-| 4. 复查 | `GET /api/v1/signDay/rules` + `GET /api/v1/member` | `isSign == "Y"` | 通知「签到成功 ✅」，附积分与差值 |
-| 4'. 复查 | 同上 | `isSign != "Y"` | 通知「签到未确认」，不谎报成功 |
+| 1. 选商场 | 依次 `GET /api/v1/signDay/rules`（每个候选商场一次） | `status=="Y"` 或 `isSign=="Y"` 即停 | 得到目标商场 |
+| 1'. 商场名称 | `GET /api/v1/square/plazaInfo` | 首次才请求 | 写 `state.plazaNames` 缓存 |
+| 2. 查状态 | 目标商场的 `rules` | `data.isSign == "Y"` | 通知「今日已签到」，**不提交** |
+| 3. 取积分 | `GET /api/v1/member?phoneNumber=..` | 只取 `data.points` 作为差值基线 | 失败则不影响签到 |
+| 4. 签到 | `POST /api/v1/signDay/sign`（**空 body**，header 带目标商场） | `status=200` / `-2` | 继续复查 |
+| 5. 复查 | `GET /api/v1/signDay/rules` + `GET /api/v1/member` | `isSign == "Y"` | 通知「签到成功 ✅」，附积分与差值 |
+| 5'. 复查 | 同上 | `isSign != "Y"` | 通知「签到未确认」，不谎报成功 |
 
-**宁多签不漏签**：第 1 步凡是无法确认（接口异常、网络失败、字段缺失），一律继续提交；第 3 步服务端直接回 `请勿重复签到` 时视为已完成、不再复查，但通知写「今日已签到」而非「签到成功」。
+**宁多签不漏签**：第 2 步凡是无法确认（接口异常、网络失败、字段缺失），一律继续提交；第 4 步服务端直接回 `请勿重复签到` 时视为已完成、不再复查，但通知写「今日已签到」而非「签到成功」。
 
 ## 安装与首次抓取
 
@@ -98,7 +114,7 @@ https://raw.githubusercontent.com/byhooi/Surge/main/Module/yinli_sign.sgmodule
 
 1. 在 Surge 中开启 MITM 并安装、信任证书，确认 `crm.scpgroup.com.cn` 被解密（模块已用 `%APPEND%` 追加）。
 2. 在微信中打开「印享星」小程序任意页面。首页那批 `/api/v1/index`、`/api/v1/login/wechat/user/authorizations`、`/api/v1/member` 请求都带全量 header，会触发抓取。
-3. 收到「已获取凭证」通知即完成，之后可关闭小程序，由定时任务签到。
+3. 收到「已获取凭证」通知即完成，之后可关闭小程序，由定时任务签到。**不需要**为了抓包专门切到龙城万科里——默认就会签龙城万科里。
 4. 默认每日 9:40（设备时区），可在模块参数「定时签到」中改 Cron。
 
 抓取只保留白名单 header，`Cookie`、`sign`、`nonce`、`timestamp`、`Content-Length`、`Accept-Encoding`、`Host`、`Connection` 一律不落盘。
@@ -108,7 +124,7 @@ https://raw.githubusercontent.com/byhooi/Surge/main/Module/yinli_sign.sgmodule
 | Key | 说明 |
 | --- | --- |
 | `byhooi_yinli_state` | 自动维护的 JSON：`token`、`memberId`、`phoneNumber`、`plazaCode`、`headers`、`lastResult`、`lastSignDate`。含凭证，请勿分享；清空为 `{}` 后重新打开小程序即可再次抓取。 |
-| `byhooi_yinli_plaza_override` | 可选。签到用的 `plazaCode` 覆盖值，留空表示用抓包时的商场。换商场又不想重新抓包时填这里。 |
+| `byhooi_yinli_plaza_override` | 可选。签到用的 `plazaCode` 覆盖值，留空表示默认龙城万科里（`G002Z008C0010`）。填了就只签这个商场，不再探测候选。 |
 
 ## 结果判定
 
@@ -129,7 +145,7 @@ node --check Script/yinli_sign.js
 node --test tests/yinli_sign.test.cjs
 ```
 
-测试覆盖（17 项）：抓取写入与 header 白名单（丢弃 Cookie/sign/nonce/timestamp）、无 token 与缺少会员参数时不写库、凭证无变化不重复通知、换账号通知、缺少凭证不发请求、已签到不提交、未签到时空 body 提交并复查成功、`请勿重复签到` 视为已完成、状态查询失败仍提交、复查未签不谎报、`100001`/`303`/网络失败的区分、商场覆盖生效、日志与通知不出现完整 token。
+测试覆盖（20 项）：抓取写入与 header 白名单（丢弃 Cookie/sign/nonce/timestamp）、无 token 与缺少会员参数时不写库、凭证无变化不重复通知、换账号通知、缺少凭证不发请求、已签到不提交、未签到时空 body 提交并复查成功、`请勿重复签到` 视为已完成、状态查询失败仍提交、复查未签不谎报、`100001`/`303`/网络失败的区分、默认签龙城万科里、默认商场无活动时探测到抓包商场、商场名称只查一次后走缓存、商场覆盖生效、日志与通知不出现完整 token。
 
 自动化测试不能替代实机验证。发布后请确认：
 
@@ -141,5 +157,6 @@ node --test tests/yinli_sign.test.cjs
 
 - 依赖小程序把 token 与会员参数放在请求头（当前如此）。若改为 body 传参或强制全量签名，本模块即失效。
 - `token` 有效期未知（小程序每次启动都调 `refreshFlag=1`，像是滑动续期）。失效时只会返回 `100001`，需重新打开小程序抓取。
-- 签到的商场由 `plazaCode` header 决定；换商场后若不重新抓包，用 BoxJS 覆盖项指定。
+- 默认商场 `G002Z008C0010`（龙城万科里）是硬编码常量。若哪天印力把签到活动挪到别的商场，改 `DEFAULT_PLAZA` 或用 BoxJS 覆盖项。
+- 商场名称靠 `plazaInfo` 接口，某些商场可能没配名称，此时通知里退化为显示商场代码。
 - 积分差值来自 `/api/v1/member` 前后对比，若签到奖励不是即时入账，通知里的「+N」可能为 0 或滞后。

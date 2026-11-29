@@ -159,8 +159,8 @@
         "videourl_logs"
       ],
       "descs_html": [
-        "<h4 align=\"center\">跳绳参数与 Script/VideoUrl.js 运行日志</h4>",
-        "<p>上半部分配置判定阈值，下半部分为脚本自动更新的最新统计结果。</p>"
+        "<h4 align=\"center\">跳绳参数与统计记录</h4>",
+        "<p>下方配置判定阈值；统计记录由脚本自动写入，点上方「查看最新统计记录」按钮查看，不参与保存。</p>"
       ],
       "settings": [
         {
@@ -183,15 +183,12 @@
           "val": 200,
           "type": "number",
           "desc": "对应 EXCELLENT_THRESHOLD，一分钟跳绳数达到该值计为优秀。"
-        },
+        }
+      ],
+      "scripts": [
         {
-          "id": "videourl_logs",
-          "name": "最新统计记录",
-          "val": "",
-          "type": "textarea",
-          "autoGrow": true,
-          "rows": 8,
-          "desc": "由脚本自动写入，每次运行覆盖。包含考核结果、总跳绳数、总时间、视频链接等信息，只用于查看。"
+          "name": "查看最新统计记录",
+          "script": "https://raw.githubusercontent.com/byhooi/Surge/main/Script/videourl_view.js"
         }
       ],
       "author": "@byhooi",

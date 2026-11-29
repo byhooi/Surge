@@ -428,10 +428,11 @@
       "repo": "https://github.com/byhooi/Surge",
       "keys": [
         "byhooi_yinli_state",
-        "byhooi_yinli_plaza_override"
+        "byhooi_yinli_plazas"
       ],
       "descs_html": [
-        "<p>安装 yinli_sign.sgmodule 后，在微信里打开一次「印享星」（印力）小程序任意页面，脚本会抓到 token、会员号与商场代码，默认每日 9:40 自动签到（默认签唯一开启签到活动的龙城万科里）。</p>",
+        "<p>安装 yinli_sign.sgmodule 后，在微信里打开一次「印享星」（印力）小程序任意页面，脚本会抓到 token、会员号与商场代码，默认每日 9:40 自动签到。</p>",
+        "<p>签到记录跨商场共享（每天只能签一次），深圳只有龙城万科里和坂田万科广场开了签到活动。脚本会把这两个商场的当日签到奖励都查一遍，签积分多的那个。</p>",
         "<p>小程序的带 body 请求需要 AES 加密 + 签名，无法脱离小程序复现；但签到接口在不带 body 时会跳过这套校验，所以脚本用空 body 请求完成签到，不需要小程序前端的密钥。</p>",
         "<p>store 中含 token 等凭证，请勿分享；清空为 {} 后重新打开小程序即可再次抓取。token 失效（返回 100001）会通知重新抓取。</p>"
       ],
@@ -446,12 +447,12 @@
           "desc": "自动维护的 JSON：token、memberId、phoneNumber、plazaCode、headers、lastResult、lastSignDate 等。清空为 {} 可移除账号，之后重新打开小程序抓取。"
         },
         {
-          "id": "byhooi_yinli_plaza_override",
-          "name": "商场代码覆盖（可选）",
+          "id": "byhooi_yinli_plazas",
+          "name": "候选商场（可选）",
           "val": "",
           "type": "text",
-          "placeholder": "留空表示使用抓包时的商场，如 G001Z003C0002",
-          "desc": "签到商场由请求头 plazaCode 决定。想签另一个印力商场时填其 plazaCode（在抓包里对应 plazaCode 字段），无需重新抓包。"
+          "placeholder": "留空 = 龙城万科里 + 坂田万科广场",
+          "desc": "逗号分隔的 plazaCode。留空用内置默认（G002Z008C0010 龙城万科里、G002Z008C0006 坂田万科广场），脚本比较这些商场的当日签到奖励，签积分多的；只填一个就固定签它。"
         }
       ],
       "scripts": [

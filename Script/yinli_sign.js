@@ -1,12 +1,13 @@
 const SCRIPT_NAME = "印享星签到";
-const SCRIPT_VERSION = "1.1.0";
+const SCRIPT_VERSION = "1.2.0";
 const STATE_KEY = "byhooi_yinli_state";
-const PLAZA_OVERRIDE_KEY = "byhooi_yinli_plaza_override";
+const PLAZAS_KEY = "byhooi_yinli_plazas";
 
-// 不是每个印力商场都开签到活动：抓包里 G002Z008C0010（龙城万科里）status=Y、有 5 积分奖励，
-// 深圳印力中心的 status=N。所以默认固定签龙城万科里，抓包商场只作兜底候选。
-const DEFAULT_PLAZA = "G002Z008C0010";
-const MAX_PLAZA_PROBES = 3;
+// 已知有签到活动的商场（深圳）：龙城万科里、坂田万科广场。其它商场（如深圳印力中心）status=N，没有签到入口。
+// 签到记录跨商场共享——同一天只能在其中一个商场签一次，所以这里把那几个候选商场都探一遍 rules，
+// 谁当天返回的 point（签到奖励积分）高就签谁；point 相同则按列表顺序取第一个。
+const DEFAULT_PLAZAS = ["G002Z008C0010", "G002Z008C0006"];
+const MAX_PLAZA_PROBES = 4;
 
 const ORIGIN = "https://crm.scpgroup.com.cn";
 const PATH_SIGN = "/yinli-minapp/api/v1/signDay/sign";
@@ -146,11 +147,12 @@ function runSignIn() {
   log(`v${SCRIPT_VERSION} 开始，memberId=${maskValue(state.memberId)}`);
 
   // 与小程序启动时一致：带 refreshFlag=1 续期，失败不影响签到。
-  sendGet(state, DEFAULT_PLAZA, `${PATH_REFRESH}?memberId=${encodeURIComponent(state.memberId)}&refreshFlag=1`, CHECK_TIMEOUT, (refresh) => {
+  sendGet(state, DEFAULT_PLAZAS[0], `${PATH_REFRESH}?memberId=${encodeURIComponent(state.memberId)}&refreshFlag=1`, CHECK_TIMEOUT, (refresh) => {
     if (refresh.error || !refresh.json) log(`token 续期未成功：${refresh.error || preview(refresh.text)}`);
     else log(`token 续期返回：${preview(refresh.text)}`);
 
     choosePlaza(state, (choice) => {
+      log(`候选商场：${describeProbes(choice.probed)} → 选 ${choice.plaza}${choice.reason === "reward" ? "（当日奖励更高）" : ""}`);
       resolvePlazaName(state, choice.plaza, (plazaName) => {
         runSignForPlaza(state, choice, plazaName || choice.plaza, deadline);
       });
@@ -245,45 +247,86 @@ function resolvePlazaName(state, plaza, callback) {
   });
 }
 
-// 候选商场顺序：BoxJS 覆盖 > 龙城万科里 > 抓包时所在商场 > 抓包里见过的其它商场。
-// 不是每个商场都有签到活动，所以按顺序探一次 rules，命中「已签到 / 活动已开启」就停。
+// 候选商场：BoxJS 配置列表 > 默认列表（龙城万科里、坂田万科广场）> 抓包商场 > 抓包里见过的其它商场。
 function candidatePlazas(state) {
-  const override = $persistentStore.read(PLAZA_OVERRIDE_KEY);
-  const text = override == null ? "" : String(override).trim();
-  if (text) return [text];
-
   const list = [];
   const push = (value) => {
     const code = value == null ? "" : String(value).trim();
     if (!code || list.indexOf(code) >= 0) return;
     list.push(code);
   };
-  push(DEFAULT_PLAZA);
+
+  const configured = parsePlazaList($persistentStore.read(PLAZAS_KEY));
+  (configured.length ? configured : DEFAULT_PLAZAS).forEach(push);
   push(state && state.plazaCode);
   ((state && state.plazas) || []).forEach(push);
   return list.slice(0, MAX_PLAZA_PROBES);
 }
 
+// BoxJS 里允许用逗号/空格分隔填多个 plazaCode。
+function parsePlazaList(raw) {
+  const text = raw == null ? "" : String(raw).trim();
+  if (!text) return [];
+  return text
+    .split(/[,，\s]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+// 把所有候选商场都探一遍（rules 是只读接口），任何一个已签到就停——反正今天已经签过了。
 function choosePlaza(state, callback) {
   const list = candidatePlazas(state);
   const probed = [];
   const next = (index) => {
     if (index >= list.length) {
-      const last = probed[probed.length - 1];
-      callback({ plaza: last ? last.plaza : DEFAULT_PLAZA, rules: last ? last.rules : null, probed });
+      callback(pickPlaza(probed));
       return;
     }
     const plaza = list[index];
     checkRules(state, plaza, (rules) => {
       probed.push({ plaza, rules });
-      if (rules.signed === true || rules.activityEnabled === true) {
-        callback({ plaza, rules, probed });
+      if (rules.signed === true) {
+        callback(pickPlaza(probed));
         return;
       }
       next(index + 1);
     });
   };
   next(0);
+}
+
+// 选中规则：已签到 > 活动开启且奖励最高 > 退化到最后一个候选（宁多签不漏签）。
+function pickPlaza(probed) {
+  if (!probed.length) return { plaza: DEFAULT_PLAZAS[0], rules: null, probed, reason: "empty" };
+
+  const signed = probed.filter((item) => item.rules && item.rules.signed === true)[0];
+  if (signed) return { plaza: signed.plaza, rules: signed.rules, probed, reason: "signed" };
+
+  const enabled = probed.filter((item) => item.rules && item.rules.activityEnabled === true);
+  if (enabled.length) {
+    let best = enabled[0];
+    enabled.forEach((item) => {
+      if ((item.rules.rewardPoint || 0) > (best.rules.rewardPoint || 0)) best = item;
+    });
+    return { plaza: best.plaza, rules: best.rules, probed, reason: "reward" };
+  }
+
+  const last = probed[probed.length - 1];
+  return { plaza: last.plaza, rules: last.rules, probed, reason: "fallback" };
+}
+
+function describeProbes(probed) {
+  if (!probed || !probed.length) return "无";
+  return probed
+    .map((item) => {
+      const rules = item.rules || {};
+      const flags = [];
+      if (rules.signed === true) flags.push("已签");
+      else if (rules.activityEnabled === false) flags.push("无活动");
+      if (rules.rewardPoint) flags.push(`奖励${rules.rewardPoint}`);
+      return `${item.plaza}${flags.length ? `（${flags.join("/")}）` : ""}`;
+    })
+    .join(" / ");
 }
 
 function checkRules(state, plaza, callback) {

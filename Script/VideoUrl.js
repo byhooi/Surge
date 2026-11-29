@@ -11,7 +11,8 @@ const DEFAULT_EXCELLENT_THRESHOLD = 200;
 const DEFAULT_QUALIFIED_LABEL = '✅ 普通合格';
 const DEFAULT_EXCELLENT_LABEL = '✅ 优秀合格';
 const DEFAULT_FAIL_LABEL = '❌ 不合格';
-const SCRIPT_VERSION = '1.4.0';
+const SCRIPT_VERSION = '1.5.0';
+const SHORTCUT_NAME = '跳绳';
 
 const configuredQualifiedThreshold = readNumberSetting('QUALIFIED_THRESHOLD', DEFAULT_QUALIFIED_THRESHOLD);
 const configuredRequiredQualifiedCount = readNumberSetting('DEFAULT_REQUIRED_QUALIFIED_COUNT', DEFAULT_REQUIRED_QUALIFIED_COUNT);
@@ -150,18 +151,7 @@ if (maxSportCountRecord) {
 
     console.log(`v${SCRIPT_VERSION} 考核结果：${qualificationStatus}`);
 
-    $notification.post(
-        `结果: ${qualificationStatus}`,
-        `一分钟最多: ${maxSportCountRecord.sportCount}个`,
-        `总跳绳数: ${totalSportCount}个, 总跳绳时间: ${formattedTotalTime}`
-    );
-
-    console.log(`一分钟最多: ${maxSportCountRecord.sportCount}个`);
-    console.log(`总跳绳数: ${totalSportCount}个`);
-    console.log(`总跳绳时间：${formattedTotalTime}`);
-    console.log(`视频链接: ${maxSportCountRecord.videoUrl}`);
-
-    // 保存日志到 BoxJS
+    // 先写日志，确保点击通知打开捷径时拿到的是本次结果
     saveLogs({
         version: SCRIPT_VERSION,
         timestamp: new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }),
@@ -171,6 +161,18 @@ if (maxSportCountRecord) {
         totalSportCount,
         totalSportTime: formattedTotalTime
     });
+
+    $notification.post(
+        `结果: ${qualificationStatus}`,
+        `一分钟最多: ${maxSportCountRecord.sportCount}个`,
+        `总跳绳数: ${totalSportCount}个, 总跳绳时间: ${formattedTotalTime}`,
+        { url: `shortcuts://run-shortcut?name=${encodeURIComponent(SHORTCUT_NAME)}` }
+    );
+
+    console.log(`一分钟最多: ${maxSportCountRecord.sportCount}个`);
+    console.log(`总跳绳数: ${totalSportCount}个`);
+    console.log(`总跳绳时间：${formattedTotalTime}`);
+    console.log(`视频链接: ${maxSportCountRecord.videoUrl}`);
 } else {
     console.log(`未找到符合条件的记录（v${SCRIPT_VERSION}）`);
 

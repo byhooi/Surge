@@ -198,14 +198,35 @@ test("抓取：更换账号会通知", async () => {
 
 /* ------------------------------ 商场选择 ------------------------------ */
 
-test("默认候选：龙城万科里与坂田万科广场都探，奖励高的中标", async () => {
+test("默认只签龙城万科里（不配置候选时不探别的商场）", async () => {
   const result = await run({
-    plazas: "", // 不配置候选列表 → 用脚本内置默认列表
+    plazas: "", // 不配置候选列表 → 内置默认只有龙城万科里
+    store: new Map([[STATE_KEY, JSON.stringify(state({ plazaCode: OTHER_PLAZA }))]]),
+    replies: [
+      json({ message: "OK", data: true }),
+      rulesReply({ isSign: "N", status: "Y", point: 5 }),
+      memberReply(128),
+      signReply({ message: "请求成功", data: "签到成功" }),
+      rulesReply({ isSign: "Y", status: "Y", point: null }),
+      memberReply(133),
+    ],
+  });
+
+  const ruleCalls = result.calls.filter((call) => call.url.indexOf("/signDay/rules") >= 0);
+  assert.equal(ruleCalls.length, 2, "签到前探 1 次 + 签到后复查 1 次");
+  ruleCalls.forEach((call) => assert.equal(call.headers.plazaCode, PLAZA));
+  assert.equal(result.notifications[0][1], "签到成功 ✅");
+  assert.match(result.notifications[0][2], /积分 133（\+5）/);
+});
+
+test("配置两个候选时比较奖励，签积分多的", async () => {
+  const result = await run({
+    plazas: "龙城万科里,坂田万科广场",
     store: new Map([[STATE_KEY, JSON.stringify(state())]]),
     replies: [
-      json({ message: "OK", data: true }), // 续期
-      rulesReply({ isSign: "N", status: "Y", point: 5 }), // 龙城万科里：奖励 5
-      rulesReply({ isSign: "N", status: "Y", point: 10 }), // 坂田万科广场：奖励 10
+      json({ message: "OK", data: true }),
+      rulesReply({ isSign: "N", status: "Y", point: 5 }),
+      rulesReply({ isSign: "N", status: "Y", point: 10 }),
       memberReply(128),
       signReply({ message: "请求成功", data: "签到成功" }),
       rulesReply({ isSign: "Y", status: "Y", point: null }),
@@ -213,17 +234,30 @@ test("默认候选：龙城万科里与坂田万科广场都探，奖励高的�
     ],
   });
 
-  const ruleCalls = result.calls.filter((call) => call.url.indexOf("/signDay/rules") >= 0);
-  assert.equal(ruleCalls.length, 3, "签到前探两个商场 + 签到后复查一次");
-  assert.equal(ruleCalls[0].headers.plazaCode, PLAZA);
-  assert.equal(ruleCalls[1].headers.plazaCode, BANTIAN);
-
   const sign = result.calls.filter((call) => call.url.indexOf("/signDay/sign") >= 0)[0];
   assert.equal(sign.headers.plazaCode, BANTIAN);
   assert.equal(sign.headers.orgCode, BANTIAN);
-  assert.equal(result.notifications[0][1], "签到成功 ✅");
   assert.match(result.notifications[0][2], /积分 138（\+10）/);
   assert.match(result.logs.join("\n"), /奖励10/);
+});
+
+test("只配坂田万科广场时就只探它，不会混入抓包商场", async () => {
+  const result = await run({
+    plazas: "坂田万科广场",
+    store: new Map([[STATE_KEY, JSON.stringify(state({ plazaCode: OTHER_PLAZA, plazas: [OTHER_PLAZA] }))]]),
+    replies: [
+      json({ message: "OK", data: true }),
+      rulesReply({ isSign: "N", status: "Y", point: 10 }),
+      memberReply(128),
+      signReply({ message: "请求成功", data: "签到成功" }),
+      rulesReply({ isSign: "Y", point: null }),
+      memberReply(138),
+    ],
+  });
+  const ruleCalls = result.calls.filter((call) => call.url.indexOf("/signDay/rules") >= 0);
+  assert.equal(ruleCalls.length, 2);
+  assert.equal(ruleCalls[0].headers.plazaCode, BANTIAN);
+  assert.equal(result.calls.filter((call) => call.url.indexOf("/signDay/sign") >= 0)[0].headers.plazaCode, BANTIAN);
 });
 
 test("奖励相同时按候选顺序取第一个", async () => {
@@ -254,9 +288,9 @@ test("任一候选商场已签到：立刻停止探测，也不再提交", async
   assert.equal(result.notifications[0][1], "今日已签到");
 });
 
-test("所有候选商场都没活动：退回最后一个仍然提交", async () => {
+test("所有候选商场都没活动：退回第一个候选仍然提交", async () => {
   const result = await run({
-    plazas: "",
+    plazas: "龙城万科里,坂田万科广场",
     store: new Map([[STATE_KEY, JSON.stringify(state())]]),
     replies: [
       json({ message: "OK", data: true }),
@@ -267,7 +301,7 @@ test("所有候选商场都没活动：退回最后一个仍然提交", async ()
     ],
   });
   const sign = result.calls.filter((call) => call.url.indexOf("/signDay/sign") >= 0)[0];
-  assert.equal(sign.headers.plazaCode, BANTIAN);
+  assert.equal(sign.headers.plazaCode, PLAZA);
   assert.equal(result.notifications[0][1], "今日已签到");
 });
 

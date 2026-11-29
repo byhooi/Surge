@@ -3,10 +3,11 @@ const SCRIPT_VERSION = "1.2.0";
 const STATE_KEY = "byhooi_yinli_state";
 const PLAZAS_KEY = "byhooi_yinli_plazas";
 
-// 已知有签到活动的商场（深圳）：龙城万科里、坂田万科广场。其它商场（如深圳印力中心）status=N，没有签到入口。
-// 签到记录跨商场共享——同一天只能在其中一个商场签一次，所以这里把那几个候选商场都探一遍 rules，
+// 深圳已知有签到活动的商场：龙城万科里（签到奖励 5）、坂田万科广场（奖励未知）。其它商场（如深圳印力中心）status=N，没有签到入口。
+// 签到记录跨商场共享——同一天只能在其中一个商场签一次，所以有多个候选时会先把 rules 都探一遍，
 // 谁当天返回的 point（签到奖励积分）高就签谁；point 相同则按列表顺序取第一个。
-const DEFAULT_PLAZAS = ["G002Z008C0010", "G002Z008C0006"];
+// 默认只签龙城万科里（已验证 5 分）；想签/比较别的商场，在 BoxJS「候选商场」里填，不填就只签这里这一个。
+const DEFAULT_PLAZAS = ["G002Z008C0010"];
 
 // BoxJS 里除了 plazaCode 也允许直接填商场名称，内置这两个已知商场的别名。
 const PLAZA_ALIASES = {
@@ -255,7 +256,7 @@ function resolvePlazaName(state, plaza, callback) {
   });
 }
 
-// 候选商场：BoxJS 配置列表 > 默认列表（龙城万科里、坂田万科广场）> 抓包商场 > 抓包里见过的其它商场。
+// 候选商场：BoxJS 配置列表 > 默认列表（只有龙城万科里）。
 function candidatePlazas(state) {
   const list = [];
   const push = (value) => {
@@ -264,10 +265,10 @@ function candidatePlazas(state) {
     list.push(code);
   };
 
+  // 只认 BoxJS 配置或内置默认，不再把「抓包时所在的商场」塞进来——
+  // 小程序默认打开的是印力中心（没有签到活动），混进候选只会浪费请求、还可能被兜底逻辑选中。
   const configured = parsePlazaList($persistentStore.read(PLAZAS_KEY), state);
   (configured.length ? configured : DEFAULT_PLAZAS).forEach(push);
-  push(state && state.plazaCode);
-  ((state && state.plazas) || []).forEach(push);
   return list.slice(0, MAX_PLAZA_PROBES);
 }
 
@@ -314,7 +315,7 @@ function choosePlaza(state, callback) {
   next(0);
 }
 
-// 选中规则：已签到 > 活动开启且奖励最高 > 退化到最后一个候选（宁多签不漏签）。
+// 选中规则：已签到 > 活动开启且奖励最高 > 退化到第一个候选（宁多签不漏签）。
 function pickPlaza(probed) {
   if (!probed.length) return { plaza: DEFAULT_PLAZAS[0], rules: null, probed, reason: "empty" };
 
@@ -330,8 +331,8 @@ function pickPlaza(probed) {
     return { plaza: best.plaza, rules: best.rules, probed, reason: "reward" };
   }
 
-  const last = probed[probed.length - 1];
-  return { plaza: last.plaza, rules: last.rules, probed, reason: "fallback" };
+  const first = probed[0];
+  return { plaza: first.plaza, rules: first.rules, probed, reason: "fallback" };
 }
 
 function describeProbes(probed) {

@@ -439,6 +439,38 @@
           "script_timeout": 60
         }
       ]
+    },
+    {
+      "id": "byhooi_anyrouter_sign",
+      "name": "AnyRouter 签到",
+      "author": "@byhooi",
+      "repo": "https://github.com/byhooi/Surge",
+      "keys": [
+        "byhooi_anyrouter_accounts"
+      ],
+      "descs_html": [
+        "<p>安装 anyrouter_sign.sgmodule 后，在已信任 Surge 证书的设备上登录 anyrouter.top，打开「个人设置」或刷新控制台，脚本会校验 /api/user/self 的响应并保存账号（session、原始 UA、用户 ID，最多 10 个），默认每日 9:30 自动签到。</p>",
+        "<p>签到走 POST /api/user/sign_in，遇到服务端下发的动态验证会在本地按已验证的置换 + XOR 算法解出 cookie 后重试，不执行下发脚本；登录态轮换的 session 会即时写回。</p>",
+        "<p>账号凭证含 session，请勿分享；清空为 {} 后重新登录抓取即可。</p>"
+      ],
+      "settings": [
+        {
+          "id": "byhooi_anyrouter_accounts",
+          "name": "账号凭证（含敏感 session）",
+          "val": "{}",
+          "type": "textarea",
+          "autoGrow": true,
+          "rows": 8,
+          "desc": "自动维护的 JSON：version 与 accounts[]（每项含 id、session、userAgent）。清空为 {} 可移除全部账号，之后重新登录抓取。"
+        }
+      ],
+      "scripts": [
+        {
+          "name": "手动执行 AnyRouter 签到",
+          "script": "https://raw.githubusercontent.com/byhooi/Surge/main/Script/anyrouter_sign.js",
+          "script_timeout": 300
+        }
+      ]
     }
   ]
 }

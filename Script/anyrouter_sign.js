@@ -1,20 +1,23 @@
 const SCRIPT_NAME = "AnyRouter 签到";
-const SCRIPT_VERSION = "1.0.0";
+const SCRIPT_VERSION = "2.0.0";
 const ACCOUNTS_KEY = "byhooi_anyrouter_accounts";
 
 const BASE = "https://anyrouter.top";
+const PATH_REFRESH = "/api/user/auth/refresh";
+const PATH_CHECKIN = "/api/user/checkin";
 const PATH_SELF = "/api/user/self";
-const PATH_SIGN_IN = "/api/user/sign_in";
 const PATH_STATUS = "/api/status";
 
 // 与模块里的 http-response 抓取 pattern 保持一致：
-//   ^https:\/\/anyrouter\.top\/api\/user\/self(?:\?.*)?$
-const CAPTURE_PATTERN = /^https:\/\/anyrouter\.top\/api\/user\/self(?:\?.*)?$/i;
+//   ^https:\/\/anyrouter\.top\/api\/user\/(?:auth\/refresh|self)(?:\?.*)?$
+const CAPTURE_PATTERN = /^https:\/\/anyrouter\.top\/api\/user\/(?:auth\/refresh|self)(?:\?.*)?$/i;
 
 const MAX_ACCOUNTS = 10;
 const REQUEST_TIMEOUT = 5;
 const MAX_ATTEMPTS = 3;
 const TOTAL_BUDGET_MS = 240000;
+// access_token 有效期只有 15 分钟，提前 60 秒续期，避免签到途中过期。
+const TOKEN_SKEW_SECONDS = 60;
 
 // 动态验证（阿里云 WAF 挑战）：服务端下发 40 位十六进制 arg1 与置换表，
 // 这里只复现「按置换表重排 + 与固定掩码逐字节 XOR」这一已验证的变换，不执行下发脚本。
@@ -24,16 +27,17 @@ const WAF_PERMUTATION = [
   25, 13, 6, 11, 39, 18, 20, 8, 14, 21, 32, 26, 2, 30, 7, 4, 17,
   5, 3, 28, 34, 37, 12, 36,
 ];
-// 会话 cookie 与会话重建所需的 cookie 白名单；其余（统计、风控）不保存。
 const CHALLENGE_COOKIE = "acw_sc__v2";
-const KEEP_COOKIES = ["session", "acw_tc", "cdn_sec_tc", CHALLENGE_COOKIE];
+// 只保存会话重建所需的 cookie；统计类（_ga 等）一律丢弃。
+const KEEP_COOKIES = ["new_api_refresh", "new_api_has_session", "session", "acw_tc", "cdn_sec_tc", CHALLENGE_COOKIE];
 
-const ALREADY_SIGNED_PATTERN = /今日已签到|已经签到|重复签到|已签到|already\s*(?:signed|checked?[- ]?in)/i;
+const ALREADY_SIGNED_PATTERN = /已经签到|今日已签到|重复签到|已签到|already\s*(?:signed|checked?[- ]?in)/i;
+const LOGIN_INVALID_PATTERN = /AUTH_UNAUTHORIZED|Unauthorized|未登录|请登录|登录已失效|token.*(?:expired|invalid)/i;
 
 // 通知与日志里需要遮蔽的凭证。
 const secrets = [];
 
-/* ------------------------------ 抓取凭证 ------------------------------ */
+/* ------------------------------ 入口 ------------------------------ */
 
 // Surge 的 http-response 脚本里 $request 同样存在，必须先判断 $response。
 if (typeof $response !== "undefined") {
@@ -45,50 +49,90 @@ if (typeof $response !== "undefined") {
   runCron();
 }
 
+/* ------------------------------ 抓取凭证 ------------------------------ */
+
+// 站点 v1.0.0-rc.52 起改为「刷新 cookie 换 access_token」：
+//   POST /api/user/auth/refresh  Cookie: new_api_refresh=<sid>.<hash>
+//     → {access_token, access_expires_at, user:{id,...}}
+//     → Set-Cookie: new_api_refresh=<新值>（每次刷新都轮换）
+// 其余接口用 Authorization: Bearer <access_token>。
+// 所以真正要长期保存的是 new_api_refresh，access_token 只是 15 分钟的缓存。
 function capture() {
   try {
     const url = String(($request && $request.url) || "");
-    const method = String(($request && $request.method) || "").toUpperCase();
-    if (!CAPTURE_PATTERN.test(url) || method !== "GET") return;
-
+    if (!CAPTURE_PATTERN.test(url)) return;
     const status = Number($response.status != null ? $response.status : $response.statusCode);
     if (status !== 200) return;
 
     const result = safeParse($response.body);
-    const id = result && result.data && result.data.id;
-    const headerId = headerValues($request.headers, "New-API-User");
+    if (!result || result.success !== true || !result.data) return;
+
+    const isRefresh = url.indexOf(PATH_REFRESH) >= 0;
+    const payload = isRefresh ? (result.data.user || {}) : result.data;
+    const id = payload.id;
+    if (!positiveId(id)) return;
+
     const agents = headerValues($request.headers, "User-Agent");
-    const capturedSession = sessionFromHeaders($request.headers);
-    if (result && result.success !== true) return;
-    if (!positiveId(id) || headerId.length !== 1 || headerId[0].trim() !== String(id)) return;
-    if (agents.length !== 1 || !validUserAgent(agents[0]) || !capturedSession) return;
-
-    // 响应里可能带轮换后的 session，以它为准。
-    const jar = { session: capturedSession };
-    mergeCookies(jar, $response.headers);
-    const session = jar.session;
-    if (!validSession(session)) return;
-
+    if (agents.length !== 1 || !validUserAgent(agents[0])) return;
     const userAgent = agents[0].trim();
+
+    // 请求头是 Cookie: a=1; b=2，响应头是 Set-Cookie，两种格式分开解析；
+    // 响应里轮换的新值覆盖请求里的旧值。
+    const jar = {};
+    for (const name of KEEP_COOKIES) {
+      const values = cookieValues($request.headers, name);
+      if (values.length === 1 && validSession(values[0])) jar[name] = values[0];
+    }
+    mergeCookies(jar, $response.headers);
+
+    const accessToken = isRefresh ? String(result.data.access_token || "") : bearerFromHeaders($request.headers);
+    const accessExpiresAt = isRefresh ? Number(result.data.access_expires_at) || 0 : 0;
+
     const accounts = readAccounts();
     const index = accounts.findIndex((account) => account.id === id);
-    if (index >= 0 && accounts[index].session === session && accounts[index].userAgent === userAgent) return;
+    const previous = index >= 0 ? accounts[index] : null;
+    const account = {
+      id,
+      refresh: validSession(jar.new_api_refresh) ? jar.new_api_refresh : (previous && previous.refresh) || "",
+      session: validSession(jar.session) ? jar.session : (previous && previous.session) || "",
+      userAgent,
+      displayName: String(payload.display_name || (previous && previous.displayName) || ""),
+      accessToken: validSession(accessToken) ? accessToken : (previous && previous.accessToken) || "",
+      accessExpiresAt: accessExpiresAt || (previous && previous.accessExpiresAt) || 0,
+    };
 
-    const account = { id, session, userAgent };
+    // refresh 是唯一能长期续期的凭证，抓不到就别存半条记录。
+    if (!account.refresh) {
+      log("未取到 new_api_refresh cookie，跳过保存");
+      return;
+    }
+    if (index >= 0 && sameAccount(previous, account)) return;
+
     if (index >= 0) accounts[index] = account;
     else {
       if (accounts.length >= MAX_ACCOUNTS) throw new Error(`最多支持 ${MAX_ACCOUNTS} 个账号，请先在 BoxJS 里移除停用账号`);
       accounts.push(account);
     }
 
-    if (!writeAccounts(accounts)) throw new Error("写入持久化存储失败，原会话已保留");
+    if (!writeAccounts(accounts)) throw new Error("写入持久化存储失败，原凭证已保留");
     log(`已保存账号 ${id}`);
-    notify(`${SCRIPT_NAME}｜凭证获取成功`, `账号 ${id}`, "已验证登录，session、User-Agent 与用户 ID 已保存，定时签到可正常执行。");
+    notify(`${SCRIPT_NAME}｜凭证获取成功`, `账号 ${id}`, `已验证登录，刷新凭证已保存，定时签到可正常执行。\n用户：${account.displayName || "未知"}`);
   } catch (error) {
     notify(`${SCRIPT_NAME}｜凭证获取失败`, "保存失败", errorText(error));
   } finally {
     $done({});
   }
+}
+
+function bearerFromHeaders(headers) {
+  const values = headerValues(headers, "Authorization");
+  if (values.length !== 1) return "";
+  return String(values[0]).replace(/^Bearer\s+/i, "").trim();
+}
+
+function sameAccount(a, b) {
+  return a.refresh === b.refresh && a.session === b.session && a.userAgent === b.userAgent &&
+    a.displayName === b.displayName && a.accessToken === b.accessToken && a.accessExpiresAt === b.accessExpiresAt;
 }
 
 /* ------------------------------ 签到主流程 ------------------------------ */
@@ -97,21 +141,21 @@ async function runCron() {
   try {
     const accounts = readAccounts();
     if (!accounts.length) throw new Error("没有已保存账号，请在 Surge 生效的设备上登录 anyrouter.top 并打开「个人设置」");
-    secrets.push(...accounts.map((account) => account.session));
+    secrets.push(...accounts.map((account) => account.refresh).filter(Boolean));
+    secrets.push(...accounts.map((account) => account.session).filter(Boolean));
 
     const deadline = Date.now() + TOTAL_BUDGET_MS;
     // 额度单位是公开接口，所有账号共享一次请求；失败后允许下一个账号重试。
     let unitPromise = null;
-    const getUnit = (account, jar) => {
+    const getUnit = (jar) => {
       if (!unitPromise) {
-        unitPromise = api(account, jar, "GET", PATH_STATUS)
+        unitPromise = api(jar, "GET", PATH_STATUS)
           .then((response) => {
             const result = parseResponse(response, "额度配置");
             const unit = result && result.data && result.data.quota_per_unit;
             if (!result || result.success !== true || typeof unit !== "number" || !Number.isFinite(unit) || unit <= 0) {
               throw new Error("额度换算参数缺失或无效");
             }
-            persistSession(account, jar.session);
             return unit;
           })
           .catch((error) => {
@@ -130,9 +174,9 @@ async function runCron() {
         continue;
       }
       try {
-        results.push(await signAccount(account, getUnit));
+        results.push(await checkinAccount(account, getUnit));
       } catch (error) {
-        results.push({ id: account.id, kind: "failed", message: errorText(error) });
+        results.push({ id: account.id, kind: "failed", message: errorText(error), name: account.displayName });
       }
     }
     notifyResult(results);
@@ -143,43 +187,111 @@ async function runCron() {
   }
 }
 
-async function signAccount(account, getUnit) {
-  const jar = { session: account.session };
-  const identity = parseResponse(await api(account, jar, "GET", PATH_SELF), "账号验证");
-  if (!identity || identity.success !== true || !identity.data || identity.data.id !== account.id) {
-    throw new Error("登录状态无效或用户 ID 不一致，请重新登录抓取");
-  }
-  persistSession(account, jar.session);
+async function checkinAccount(account, getUnit) {
+  const jar = newJar(account);
+  await ensureAccessToken(account, jar);
 
-  const result = parseResponse(await api(account, jar, "POST", PATH_SIGN_IN), "签到");
-  if (!result || result.success !== true) {
-    const message = typeof (result && result.message) === "string" ? `：${clip(result.message, 180)}` : "";
+  // 先查状态：站点 v1.0.0-rc.52 的签到接口是幂等的，只靠 POST 返回无法区分「今天首签」和「早就签过」。
+  const month = monthInChina();
+  const state = parseResponse(await api(jar, "GET", `${PATH_CHECKIN}?month=${month}`), "签到状态");
+  if (!state || state.success !== true || !state.data || !state.data.stats) {
+    throw new Error("签到状态响应结构异常，结果未确认");
+  }
+  const stats = state.data.stats;
+  if (state.data.enabled === false) throw new Error("站点当前未开启签到活动");
+  if (stats.checked_in_today === true) {
+    return withQuota({ id: account.id, name: account.displayName, kind: "repeat", message: "今日已签到" }, jar, getUnit);
+  }
+
+  const response = parseResponse(await api(jar, "POST", PATH_CHECKIN), "签到");
+  if (!response || response.success !== true) {
+    const message = typeof (response && response.message) === "string" ? `：${clip(response.message, 180)}` : "";
     throw new Error(`签到未成功${message}`);
   }
-  persistSession(account, jar.session);
-  if (typeof result.message !== "string") throw new Error("签到响应缺少 message，结果未确认");
 
-  const message = clip(result.message, 180);
-  const repeat = !message || ALREADY_SIGNED_PATTERN.test(message);
-  const signed = { id: account.id, kind: repeat ? "repeat" : "success", message: message || "今日已签到" };
+  const awarded = response.data && Number.isSafeInteger(response.data.quota_awarded) ? response.data.quota_awarded : null;
+  const message = typeof response.message === "string" && response.message.trim()
+    ? clip(response.message, 180)
+    : "签到成功";
+  const repeat = ALREADY_SIGNED_PATTERN.test(message);
+  const result = {
+    id: account.id,
+    name: account.displayName,
+    kind: repeat ? "repeat" : "success",
+    message,
+    awarded,
+  };
+  return withQuota(result, jar, getUnit);
+}
 
+// 额度查询失败只影响额度文案，不能把签到判成失败。
+async function withQuota(result, jar, getUnit) {
   try {
-    return Object.assign({}, signed, { quota: await quotaInfo(account, jar, getUnit) });
+    const self = parseResponse(await api(jar, "GET", PATH_SELF), "额度查询");
+    if (!self || self.success !== true || !self.data || self.data.id !== result.id) {
+      throw new Error("额度查询的登录状态或用户 ID 无效");
+    }
+    const quota = self.data.quota;
+    const used = self.data.used_quota;
+    if (![quota, used, quota + used].every(Number.isSafeInteger) || used < 0) throw new Error("额度字段缺失或格式无效");
+    return Object.assign({}, result, { quota: { remaining: quota, used, unit: await getUnit(jar) } });
   } catch (error) {
-    return Object.assign({}, signed, { quotaError: errorText(error) });
+    return Object.assign({}, result, { quotaError: errorText(error) });
   }
 }
 
-async function quotaInfo(account, jar, getUnit) {
-  const result = parseResponse(await api(account, jar, "GET", PATH_SELF), "额度查询");
-  if (!result || result.success !== true || !result.data || result.data.id !== account.id) {
-    throw new Error("额度查询的登录状态或用户 ID 无效");
+/* ------------------------------ 令牌续期 ------------------------------ */
+
+function tokenValid(account) {
+  if (!validSession(account.accessToken) || !account.accessExpiresAt) return false;
+  return account.accessExpiresAt - TOKEN_SKEW_SECONDS > Math.floor(Date.now() / 1000);
+}
+
+async function ensureAccessToken(account, jar) {
+  if (tokenValid(account)) {
+    jar.accessToken = account.accessToken;
+    return;
   }
-  persistSession(account, jar.session);
-  const quota = result.data.quota;
-  const used = result.data.used_quota;
-  if (![quota, used, quota + used].every(Number.isSafeInteger) || used < 0) throw new Error("额度字段缺失或格式无效");
-  return { remaining: quota, used, unit: await getUnit(account, jar) };
+  if (!validSession(account.refresh)) {
+    throw new Error("刷新凭证缺失，请重新登录 anyrouter.top 并打开「个人设置」抓取");
+  }
+
+  jar.new_api_refresh = account.refresh;
+  if (account.session) jar.session = account.session;
+  const response = await api(jar, "POST", PATH_REFRESH, { anonymous: true });
+  const result = parseResponse(response, "刷新登录态");
+  if (!result || result.success !== true || !result.data) {
+    const reason = typeof (result && result.message) === "string" ? `：${clip(result.message, 120)}` : "";
+    throw new Error(`刷新登录态失败${reason}，请重新登录抓取`);
+  }
+
+  const token = result.data.access_token;
+  if (!validSession(token)) throw new Error("刷新登录态返回的 access_token 无效");
+  jar.accessToken = token;
+
+  const expiresAt = Number(result.data.access_expires_at);
+  const patch = { accessToken: token, accessExpiresAt: Number.isSafeInteger(expiresAt) ? expiresAt : 0 };
+  // 服务端每次刷新都会轮换 new_api_refresh，不同步写回下一次必然 401。
+  if (validSession(jar.new_api_refresh) && jar.new_api_refresh !== account.refresh) patch.refresh = jar.new_api_refresh;
+  if (validSession(jar.session) && jar.session !== account.session) patch.session = jar.session;
+  persistAccount(account, patch);
+}
+
+// 服务端会轮换 refresh/session，签到过程中被换掉要立刻写回。
+function persistAccount(account, patch) {
+  const accounts = readAccounts();
+  const index = accounts.findIndex((item) => item.id === account.id);
+  if (index < 0) throw new Error(`账号 ${account.id} 已从本地存储移除`);
+  const current = accounts[index];
+  if (current.refresh !== account.refresh) throw new Error(`账号 ${account.id} 的凭证已被更新，请重新验证账号`);
+  const next = Object.assign({}, current, patch);
+  if (sameAccount(current, next)) {
+    Object.assign(account, patch);
+    return;
+  }
+  accounts[index] = next;
+  if (!writeAccounts(accounts)) throw new Error(`账号 ${account.id} 的新凭证保存失败`);
+  Object.assign(account, patch);
 }
 
 /* ------------------------------ 通知文案 ------------------------------ */
@@ -197,9 +309,15 @@ function notifyResult(results) {
 
 function accountMessage(result) {
   const icon = { success: "✅", repeat: "🟡", failed: "❌", skipped: "⏭" }[result.kind];
+  const who = result.name ? `账号 ${result.id}（${result.name}）` : `账号 ${result.id}`;
+  const lines = [result.message];
+  if (result.awarded != null && result.quota) {
+    lines.push(`本次奖励: $${(result.awarded / result.quota.unit).toFixed(2)}`);
+  }
   const balance = result.quota ? quotaMessage(result.quota)
     : result.quotaError ? `额度查询失败: ${result.quotaError}` : "账户额度: 未获取";
-  return `${icon} 账号 ${result.id}\n${result.message}\n${balance}`;
+  lines.push(balance);
+  return `${icon} ${who}\n${lines.join("\n")}`;
 }
 
 function totalsMessage(results) {
@@ -224,6 +342,19 @@ function quotaMessage(quota) {
 }
 
 /* ------------------------------ 请求 ------------------------------ */
+
+function newJar(account) {
+  const jar = { new_api_has_session: "1" };
+  if (account && validUserAgent(account.userAgent)) jar.userAgent = account.userAgent;
+  return jar;
+}
+
+function cookieHeader(jar, anonymous) {
+  return Object.keys(jar)
+    .filter((name) => jar[name] && !(anonymous && name === "accessToken"))
+    .map((name) => `${name}=${jar[name]}`)
+    .join("; ");
+}
 
 function http(method, url, headers) {
   const options = {
@@ -258,18 +389,18 @@ function http(method, url, headers) {
   });
 }
 
-// 带动态验证重试的接口调用：session 被服务端轮换时同步写回存储。
-async function api(account, jar, method, path) {
+// 带动态验证重试的接口调用；jar 同时充当 cookie 与 token 载体。
+async function api(jar, method, path, options) {
+  const anonymous = !!(options && options.anonymous);
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
-    if (!validSession(jar.session)) throw new Error("服务端已清除登录 session，请重新登录抓取");
     const headers = {
       Accept: "application/json, text/plain, */*",
-      "User-Agent": account.userAgent,
-      "New-API-User": String(account.id),
-      Cookie: Object.keys(jar).map((name) => `${name}=${jar[name]}`).join("; "),
-      "Cache-Control": "no-store",
-      Referer: `${BASE}/console`,
+      "Cache-Control": "no-cache, no-store",
+      Referer: `${BASE}/profile`,
+      Cookie: cookieHeader(jar, anonymous),
     };
+    if (jar.userAgent) headers["User-Agent"] = jar.userAgent;
+    if (jar.accessToken && !anonymous) headers.Authorization = `Bearer ${jar.accessToken}`;
     if (method === "POST") {
       headers["Content-Type"] = "application/json";
       headers.Origin = BASE;
@@ -279,7 +410,7 @@ async function api(account, jar, method, path) {
     mergeCookies(jar, response.headers);
 
     const challenge = [200, 403].includes(response.status) &&
-      /<script\b/i.test(response.body) && response.body.indexOf(CHALLENGE_COOKIE) >= 0;
+      /<script\b/i.test(response.body) && /arg1\s*=/.test(response.body);
     if (!challenge) return response;
 
     if (attempt === MAX_ATTEMPTS - 1) {
@@ -299,6 +430,9 @@ function parseResponse(response, label) {
   }
   const result = safeParse(response.body);
   if (!result) throw new Error(`${label} HTTP ${response.status}：返回不是 JSON（${responseReason(response)}），结果未确认`);
+  if (result.success === false && LOGIN_INVALID_PATTERN.test(String(result.message || result.code || ""))) {
+    throw new Error(`${label}：登录态失效（${clip(String(result.message || result.code), 120)}），请重新登录抓取`);
+  }
   return result;
 }
 
@@ -306,12 +440,12 @@ function responseReason(response) {
   let reason = "";
   const parsed = safeParse(response.body);
   if (parsed && typeof parsed === "object") {
-    const fields = ["message", "msg", "error_description", "error", "detail", "description", "reason"];
+    const fields = ["message", "msg", "code", "error_description", "error", "detail", "description", "reason"];
     for (const field of fields) {
       const value = parsed[field];
       if (typeof value === "string" && value.trim()) {
         reason = value.trim();
-        if (["string", "number"].includes(typeof parsed.code)) reason += ` (code: ${parsed.code})`;
+        if (parsed.code && parsed.code !== reason) reason += ` (code: ${parsed.code})`;
         break;
       }
     }
@@ -321,7 +455,7 @@ function responseReason(response) {
       .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ");
     const matched = body.match(/<title[^>]*>([\s\S]*?)<\/title>/i) ||
       body.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i) ||
-      body.match(/id=["']challenge-error-text["'][^>]*>([\s\S]*?)<\//i);
+      body.match(/class=["']eext["'][^>]*>([\s\S]*?)<\//i);
     reason = (matched ? matched[1] : body.replace(/<[^>]*>/g, " "))
       .replace(/&nbsp;/gi, " ")
       .replace(/&amp;/gi, "&")
@@ -333,9 +467,7 @@ function responseReason(response) {
   if (!reason) reason = "响应正文未提供可读原因";
 
   const gateway = clip(getHeader(response.headers, "x-tengine-error"), 48);
-  const server = clip(getHeader(response.headers, "server"), 24);
   const metadata = [];
-  if (server) metadata.push(`服务器: ${server}`);
   if (gateway && response.status === 403 && /denied by http_custom/i.test(gateway)) {
     metadata.push("ESA 自定义规则拒绝；登录状态未知");
   }
@@ -392,33 +524,17 @@ function mergeCookies(jar, headers) {
   }
 }
 
-function sessionFromHeaders(headers) {
-  const matches = [];
+// 从 Cookie 请求头里取指定 cookie 的值（一个请求头可能带多个同名 cookie）。
+function cookieValues(headers, name) {
+  const values = [];
   for (const header of headerValues(headers, "Cookie")) {
-    if (/[\r\n]/.test(header)) return "";
+    if (/[\r\n]/.test(header)) return [];
     for (const part of header.split(";")) {
       const index = part.indexOf("=");
-      if (index > 0 && part.slice(0, index).trim() === "session") matches.push(part.slice(index + 1).trim());
+      if (index > 0 && part.slice(0, index).trim() === name) values.push(part.slice(index + 1).trim());
     }
   }
-  return matches.length === 1 && validSession(matches[0]) ? matches[0] : "";
-}
-
-// 服务端每次登录都会轮换 session，签到过程中被换掉要立刻写回，否则下次必然失效。
-function persistSession(account, session) {
-  if (session === account.session) return;
-  if (!validSession(session)) throw new Error("服务端返回了无效的新 session");
-  const accounts = readAccounts();
-  const index = accounts.findIndex((item) => item.id === account.id);
-  if (index < 0) throw new Error(`账号 ${account.id} 已从本地存储移除`);
-  if (accounts[index].session === session) {
-    account.session = session;
-    return;
-  }
-  if (accounts[index].session !== account.session) throw new Error(`账号 ${account.id} 的 session 已被更新，请重新验证账号`);
-  accounts[index] = Object.assign({}, accounts[index], { session });
-  if (!writeAccounts(accounts)) throw new Error(`账号 ${account.id} 的新 session 保存失败`);
-  account.session = session;
+  return values;
 }
 
 /* ------------------------------ 存储 ------------------------------ */
@@ -427,12 +543,18 @@ function readAccounts() {
   const raw = $persistentStore.read(ACCOUNTS_KEY);
   if (!raw) return [];
   const record = safeParse(raw);
-  if (!record || record.version !== 1 || !Array.isArray(record.accounts) || record.accounts.length > MAX_ACCOUNTS) {
+  if (!record || !Array.isArray(record.accounts) || record.accounts.length > MAX_ACCOUNTS) {
     throw new Error("账号存储格式无效（版本或数量不对），请检查 BoxJS 里的「账号凭证」");
+  }
+  if (record.version === 1) {
+    throw new Error("旧版凭证（session + New-API-User）已随站点改版失效，请重新登录抓取");
+  }
+  if (record.version !== 2) {
+    throw new Error("账号存储版本未知，请检查 BoxJS 里的「账号凭证」");
   }
   const seen = new Set();
   for (const account of record.accounts) {
-    if (!account || !positiveId(account.id) || !validSession(account.session) ||
+    if (!account || !positiveId(account.id) || !validSession(account.refresh) ||
       !validUserAgent(account.userAgent) || seen.has(account.id)) {
       throw new Error("账号存储包含无效或重复账号，请检查 BoxJS 里的「账号凭证」");
     }
@@ -442,7 +564,7 @@ function readAccounts() {
 }
 
 function writeAccounts(accounts) {
-  return $persistentStore.write(JSON.stringify({ version: 1, accounts }), ACCOUNTS_KEY) !== false;
+  return $persistentStore.write(JSON.stringify({ version: 2, accounts }), ACCOUNTS_KEY) !== false;
 }
 
 /* ------------------------------ 工具 ------------------------------ */
@@ -473,6 +595,12 @@ function validUserAgent(value) {
   return typeof value === "string" && !!value.trim() && !/[\r\n\x00]/.test(value);
 }
 
+// 与站点一致：按北京时间取月份（YYYY-MM），跨月签到统计不会错位。
+function monthInChina() {
+  const now = new Date(Date.now() + 8 * 3600 * 1000);
+  return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
 function redact(value) {
   let text = String(value == null ? "" : value);
   for (const secret of secrets) {
@@ -480,7 +608,8 @@ function redact(value) {
     for (const variant of [secret, encodeURIComponent(secret)]) text = text.split(variant).join("[已隐藏]");
   }
   return text
-    .replace(/session\s*=\s*[^;\s]+/gi, "session=[已隐藏]")
+    .replace(/(new_api_refresh|session|access_token|Authorization)\s*=\s*[^;\s]+/gi, "$1=[已隐藏]")
+    .replace(/Bearer\s+[\x21-\x7e]+/gi, "Bearer [已隐藏]")
     .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, " ");
 }
 

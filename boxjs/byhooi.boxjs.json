@@ -449,9 +449,9 @@
         "byhooi_anyrouter_accounts"
       ],
       "descs_html": [
-        "<p>安装 anyrouter_sign.sgmodule 后，在已信任 Surge 证书的设备上登录 anyrouter.top，打开「个人设置」或刷新控制台，脚本会校验 /api/user/self 的响应并保存账号（session、原始 UA、用户 ID，最多 10 个），默认每日 9:30 自动签到。</p>",
-        "<p>签到走 POST /api/user/sign_in，遇到服务端下发的动态验证会在本地按已验证的置换 + XOR 算法解出 cookie 后重试，不执行下发脚本；登录态轮换的 session 会即时写回。</p>",
-        "<p>账号凭证含 session，请勿分享；清空为 {} 后重新登录抓取即可。</p>"
+        "<p>安装 anyrouter_sign.sgmodule 后，在已信任 Surge 证书的设备上登录 anyrouter.top，打开「个人设置」或刷新控制台，脚本会校验 <code>/api/user/auth/refresh</code> 与 <code>/api/user/self</code> 的响应并保存账号（最多 10 个），默认每日 9:30 自动签到。</p>",
+        "<p>站点 v1.0.0-rc.52 起改为「刷新凭证换 access_token」：长期保存 <code>new_api_refresh</code> cookie，access_token 只有 15 分钟，脚本会自动续期并把服务端轮换后的新值写回。</p>",
+        "<p>签到走 <code>POST /api/user/checkin</code>，先查 <code>GET /api/user/checkin?month=</code> 判断今日是否已签；遇到阿里云 WAF 动态验证会在本地解出 cookie 后重试，不执行下发脚本。凭证含 refresh，请勿分享。</p>"
       ],
       "settings": [
         {
@@ -461,7 +461,7 @@
           "type": "textarea",
           "autoGrow": true,
           "rows": 8,
-          "desc": "自动维护的 JSON：version 与 accounts[]（每项含 id、session、userAgent）。清空为 {} 可移除全部账号，之后重新登录抓取。"
+          "desc": "自动维护的 JSON：version 2 与 accounts[]（每项含 id、refresh、session、userAgent、displayName、accessToken、accessExpiresAt）。旧版 v1 凭证已失效，清空为 {} 后重新登录抓取。"
         }
       ],
       "scripts": [

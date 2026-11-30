@@ -158,7 +158,7 @@ https://raw.githubusercontent.com/byhooi/Surge/main/Module/yinli_sign.sgmodule
 1. 在 Surge 中开启 MITM 并安装、信任证书，确认 `crm.scpgroup.com.cn` 被解密（模块已用 `%APPEND%` 追加）。
 2. 在微信中打开「印享星」小程序任意页面。首页那批 `/api/v1/index`、`/api/v1/login/wechat/user/authorizations`、`/api/v1/member` 请求都带全量 header，会触发抓取。
 3. 收到「已获取凭证」通知即完成，之后可关闭小程序，由定时任务签到。**不需要**为了抓包专门切到龙城万科里——默认就会签龙城万科里。
-4. 默认每日 9:40（设备时区），可在模块参数「定时签到」中改 Cron。
+4. 默认每日 8:25（设备时区），可在模块参数「定时签到」中改 Cron。
 
 抓取只保留白名单 header，`Cookie`、`sign`、`nonce`、`timestamp`、`Content-Length`、`Accept-Encoding`、`Host`、`Connection` 一律不落盘。
 
@@ -174,6 +174,8 @@ https://raw.githubusercontent.com/byhooi/Surge/main/Module/yinli_sign.sgmodule
 | 通知标题 | 含义 |
 | --- | --- |
 | 今日已签到 | 签到前查询确认今日已签（或服务端回「请勿重复签到」），未新增签到 |
+
+> 通知标题就是结论，正文只写商场与积分，不会重复「签到成功」这类字样。
 | 签到成功 ✅ | 提交后复查 `isSign=Y`，附商场、积分与本次积分差值 |
 | 签到未确认 | 已提交但复查未通过，需人工查看 |
 | 签到失败 | token 失效（`100001`）、商场参数缺失（`303`）、服务端限流、HTTP 错误或网络失败 |

@@ -217,6 +217,7 @@ test("默认只签龙城万科里（不配置候选时不探别的商场）", as
   ruleCalls.forEach((call) => assert.equal(call.headers.plazaCode, PLAZA));
   assert.equal(result.notifications[0][1], "签到成功 ✅");
   assert.match(result.notifications[0][2], /积分 133（\+5）/);
+  assert.equal(result.notifications[0][2].indexOf("签到成功"), -1, "正文不应重复标题结论");
 });
 
 test("配置两个候选时比较奖励，签积分多的", async () => {

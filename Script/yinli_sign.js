@@ -177,7 +177,7 @@ function runSignForPlaza(state, choice, plazaLabel, deadline) {
 
   if (check.signed === true) {
     getMember(state, plaza, (member) => {
-      const summary = buildSummary("今日已签到", check, member, plazaLabel);
+      const summary = buildSummary(check, member, plazaLabel);
       finish(
         summary,
         { lastCheck: true, lastSignDate: todayInChina(), checkedBeforeSign: true, plazaCode: plaza },
@@ -205,7 +205,7 @@ function runSignForPlaza(state, choice, plazaLabel, deadline) {
       }
       log(`签到请求返回：${preview(sign.text)}`);
       if (outcome.alreadySigned) {
-        const summary = buildSummary("今日已签到", check, before, plazaLabel);
+        const summary = buildSummary(check, before, plazaLabel);
         finish(summary, { lastCheck: true, lastSignDate: todayInChina(), plazaCode: plaza }, "今日已签到", summary);
         return;
       }
@@ -223,7 +223,7 @@ function runSignForPlaza(state, choice, plazaLabel, deadline) {
           const afterPoints = readPoints(after);
           const gained = beforePoints != null && afterPoints != null ? afterPoints - beforePoints : 0;
           if (verify.signed === true) {
-            const summary = buildSummary("签到成功", verify, after, plazaLabel, gained);
+            const summary = buildSummary(verify, after, plazaLabel, gained);
             finish(summary, { lastCheck: true, lastSignDate: todayInChina(), plazaCode: plaza }, "签到成功 ✅", summary);
             return;
           }
@@ -419,17 +419,15 @@ function classifySign(sign) {
   return { ok: false, message: `status ${json.status == null ? "未知" : json.status}：${message || preview(sign.text)}` };
 }
 
-function buildSummary(headline, check, member, plazaLabel, gained) {
-  const lines = [headline];
-  const plaza = plazaLabel;
-  const points = readPoints(member);
+// 通知标题已经说明结论，正文只放细节，不要把结论再重复一遍。
+function buildSummary(check, member, plazaLabel, gained) {
   const parts = [];
-  if (plaza) parts.push(plaza);
+  if (plazaLabel) parts.push(plazaLabel);
+  const points = readPoints(member);
   if (points != null) parts.push(`积分 ${points}${gained > 0 ? `（+${gained}）` : ""}`);
   // 只有在拿不到积分变化时才退回展示规则里的固定奖励值，避免两处重复。
   if (!(gained > 0) && check && check.rewardPoint) parts.push(`签到奖励 ${check.rewardPoint}`);
-  if (parts.length) lines.push(parts.join("，"));
-  return lines.join("\n");
+  return parts.join("，");
 }
 
 function readPoints(member) {

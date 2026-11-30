@@ -103,7 +103,7 @@ https://raw.githubusercontent.com/byhooi/Surge/main/Module/naixue_sign.sgmodule
 1. 在 Surge 中开启 MITM 并安装、信任证书，确认 `tm-web.pin-dao.cn` 被解密。
 2. 在微信中打开奈雪点单小程序，进入“我的 - 签到”页面（进入签到页或点单页都会触发带 token 的请求）。
 3. 收到“已获取 accessToken”通知即完成。之后可关闭小程序，由定时任务签到。
-4. 默认每日 9:15 签到（设备时区），可在模块参数“定时签到”中修改 Cron。
+4. 默认每日 8:05 签到（设备时区），可在模块参数“定时签到”中修改 Cron。
 5. 需要换账号或换常用门店时，用目标账号重新打开小程序对应页面，脚本会刷新 token 与门店参数；参数变化会单独通知。
 
 模块安装后也可以先在 Surge 里手动运行“奈雪点单签到”。

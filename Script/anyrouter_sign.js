@@ -145,6 +145,7 @@ async function runCron() {
     if (!accounts.length) throw new Error("没有已保存账号，请在 Surge 生效的设备上登录 anyrouter.top 并打开「个人设置」");
     secrets.push(...accounts.map((account) => account.refresh).filter(Boolean));
     secrets.push(...accounts.map((account) => account.session).filter(Boolean));
+    log(`v${SCRIPT_VERSION} 开始签到，共 ${accounts.length} 个账号`);
 
     const deadline = Date.now() + TOTAL_BUDGET_MS;
     // 额度单位是公开接口，所有账号共享一次请求；失败后允许下一个账号重试。
@@ -176,13 +177,17 @@ async function runCron() {
         continue;
       }
       try {
-        results.push(await checkinAccount(account, getUnit));
+        const result = await checkinAccount(account, getUnit);
+        log(`账号 ${account.id}：${result.kind}，${result.message}`);
+        results.push(result);
       } catch (error) {
+        log(`账号 ${account.id}：失败，${errorText(error)}`);
         results.push({ id: account.id, kind: "failed", message: errorText(error), name: account.displayName });
       }
     }
     notifyResult(results);
   } catch (error) {
+    log(`签到中断：${errorText(error)}`);
     notify(`${SCRIPT_NAME}｜签到失败`, "配置或存储错误", errorText(error));
   } finally {
     $done();

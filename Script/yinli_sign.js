@@ -1,5 +1,5 @@
 const SCRIPT_NAME = "印享星签到";
-const SCRIPT_VERSION = "1.3.0";
+const SCRIPT_VERSION = "1.3.1";
 const STATE_KEY = "byhooi_yinli_state";
 const PLAZAS_KEY = "byhooi_yinli_plazas";
 
@@ -103,24 +103,24 @@ function captureRequest() {
   }
 
   const previous = readStateRaw();
-  const previousToken = previous && previous.token;
+  const incomingExp = readTokenExp(token);
+  const storedExp = Number(previous && previous.tokenExp) || readTokenExp(previous && previous.token);
+
+  // 小程序一次启动会并发十几个请求，各自带着可能不同代的 token。
+  // 只保留「过期时间更晚」的那个，避免旧 token 把新 token 覆盖回去造成来回抖动。
+  const keepStored = previous && previous.token && incomingExp && storedExp && incomingExp < storedExp;
+
   const next = Object.assign({}, previous || {}, {
-    token,
+    token: keepStored ? previous.token : token,
+    tokenExp: keepStored ? previous.tokenExp : incomingExp,
     memberId,
     plazas: mergePlazas(previous && previous.plazas, plazaCode),
     phoneNumber: phoneNumber || (previous && previous.phoneNumber) || "",
     plazaCode,
     headers: pickHeaders(headers),
-    tokenExp: readTokenExp(token),
     capturedAt: new Date().toISOString(),
     version: SCRIPT_VERSION,
   });
-
-  const changed =
-    !previousToken ||
-    previousToken !== token ||
-    (previous && previous.memberId) !== next.memberId ||
-    (previous && previous.plazaCode) !== next.plazaCode;
 
   if (!writeState(next)) {
     log("写入凭证失败");
@@ -128,12 +128,37 @@ function captureRequest() {
     return;
   }
 
-  if (changed) {
-    log(`已更新凭证：memberId=${maskValue(next.memberId)} plaza=${next.plazaCode}`);
-    $notification.post(SCRIPT_NAME, "已获取凭证", `会员 ${maskValue(next.memberId)}，商场 ${next.plazaCode}，定时签到可正常执行。`);
-  } else {
-    log("凭证无变化，跳过通知");
+  if (keepStored) {
+    // 静默：并发请求带的是旧 token，不是新信息。
+    $done({});
+    return;
   }
+
+  // 只在「第一次拿到凭证」「换了账号/商场」「token 过期时间明显推进」时通知，
+  // 并且 10 分钟内最多通知一次——小程序一次启动会触发几十次捕获，不能每次都推。
+  const first = !previous || !previous.token;
+  const accountChanged =
+    first ||
+    previous.memberId !== next.memberId ||
+    previous.plazaCode !== next.plazaCode;
+  const renewed = !first && incomingExp && storedExp && incomingExp - storedExp > 60 * 1000;
+  const lastNotified = Number(previous && previous.notifiedAt) || 0;
+  const cooled = Date.now() - lastNotified > 10 * 60 * 1000;
+
+  if (!first && !accountChanged && !(renewed && cooled)) {
+    $done({});
+    return;
+  }
+
+  patchState({ notifiedAt: Date.now() });
+  log(`已更新凭证：memberId=${maskValue(next.memberId)} plaza=${next.plazaCode} exp=${formatTime(next.tokenExp) || "未知"}`);
+  $notification.post(
+    SCRIPT_NAME,
+    first ? "已获取凭证" : "凭证已更新",
+    accountChanged && !first
+      ? `会员 ${maskValue(next.memberId)}，商场 ${next.plazaCode}，定时签到可正常执行。`
+      : `token 有效期至 ${formatTime(next.tokenExp) || "未知"}，定时签到可正常执行。`
+  );
   $done({});
 }
 

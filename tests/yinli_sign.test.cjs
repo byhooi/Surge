@@ -198,10 +198,44 @@ test("抓取：凭证无变化时不重复通知", async () => {
 });
 
 test("抓取：更换账号会通知", async () => {
-  const store = new Map([[STATE_KEY, JSON.stringify(state({ token: "old-token" }))]]);
+  const store = new Map([[STATE_KEY, JSON.stringify(state({ token: "old-token", memberId: "999999" }))]]);
   const result = await run({ store, request: captureRequest() });
   assert.equal(result.notifications.length, 1);
   assert.equal(result.saved().token, HAR_HEADERS.token);
+  assert.equal(result.saved().memberId, MEMBER);
+});
+
+test("抓取：并发请求带来更旧的 token 时静默丢弃，不覆盖新 token", async () => {
+  const fresh = makeToken(Math.floor(Date.UTC(2026, 11, 2, 0, 0, 0) / 1000));
+  const stale = makeToken(Math.floor(Date.UTC(2026, 10, 30, 0, 0, 0) / 1000));
+  const store = new Map([
+    [STATE_KEY, JSON.stringify(state({ token: fresh, tokenExp: Date.UTC(2026, 11, 2, 0, 0, 0) }))],
+  ]);
+  const headers = Object.assign({}, HAR_HEADERS, { token: stale });
+  const result = await run({ store, request: captureRequest(headers) });
+  assert.equal(result.saved().token, fresh, "旧 token 不能覆盖新 token");
+  assert.equal(result.notifications.length, 0, "并发带来的旧 token 不应通知");
+});
+
+test("抓取：token 更新但 10 分钟内已通知过，不再重复推送", async () => {
+  const older = makeToken(Math.floor(Date.UTC(2026, 10, 30, 0, 0, 0) / 1000));
+  const newer = makeToken(Math.floor(Date.UTC(2026, 11, 2, 0, 0, 0) / 1000));
+  const store = new Map([
+    [
+      STATE_KEY,
+      JSON.stringify(
+        state({
+          token: older,
+          tokenExp: Date.UTC(2026, 10, 30, 0, 0, 0),
+          notifiedAt: Date.UTC(2026, 10, 29, 2, 55, 0), // 5 分钟前刚通知过
+        })
+      ),
+    ],
+  ]);
+  const headers = Object.assign({}, HAR_HEADERS, { token: newer });
+  const result = await run({ store, request: captureRequest(headers) });
+  assert.equal(result.saved().token, newer, "新 token 仍然要落库");
+  assert.equal(result.notifications.length, 0, "冷却期内不推送");
 });
 
 

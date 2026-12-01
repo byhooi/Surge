@@ -8,9 +8,9 @@
 [Script]
 印享星签到 = type=cron,cronexp="{{{定时签到}}}",wake-system=1,timeout=60,script-path=https://raw.githubusercontent.com/byhooi/Surge/main/Script/yinli_sign.js,script-update-interval=0
 
-{{{禁用抓取}}} = type=http-request,pattern=^https:\/\/crm\.scpgroup\.com\.cn\/yinli-minapp\/api\/v1\/(?:login|member|signDay|index)\/,requires-body=0,max-size=0,binary-body-mode=0,timeout=30,script-path=https://raw.githubusercontent.com/byhooi/Surge/main/Script/yinli_sign.js,script-update-interval=0
+{{{禁用抓取}}} = type=http-request,pattern=^https:\/\/crm\.scpgroup\.com\.cn\/yinli-minapp\/api\/v1\/(?:login|member|signDay)\/,requires-body=0,max-size=0,binary-body-mode=0,timeout=30,script-path=https://raw.githubusercontent.com/byhooi/Surge/main/Script/yinli_sign.js,script-update-interval=0
 
-{{{禁用抓取}}}轮换token = type=http-response,pattern=^https:\/\/crm\.scpgroup\.com\.cn\/yinli-minapp\/api\/v1\/,requires-body=0,max-size=0,binary-body-mode=0,timeout=30,script-path=https://raw.githubusercontent.com/byhooi/Surge/main/Script/yinli_sign.js,script-update-interval=0
+{{{禁用抓取}}}轮换token = type=http-response,pattern=^https:\/\/crm\.scpgroup\.com\.cn\/yinli-minapp\/api\/v1\/(?:login|member|signDay)\/,requires-body=0,max-size=0,binary-body-mode=0,timeout=30,script-path=https://raw.githubusercontent.com/byhooi/Surge/main/Script/yinli_sign.js,script-update-interval=0
 
 [MITM]
 {{{禁用MITM}}} = %APPEND% crm.scpgroup.com.cn

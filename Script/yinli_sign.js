@@ -1,5 +1,5 @@
 const SCRIPT_NAME = "印享星签到";
-const SCRIPT_VERSION = "1.2.0";
+const SCRIPT_VERSION = "1.3.0";
 const STATE_KEY = "byhooi_yinli_state";
 const PLAZAS_KEY = "byhooi_yinli_plazas";
 
@@ -58,9 +58,21 @@ const HEADER_BLACKLIST = ["host", "connection", "content-length", "accept-encodi
 
 const ALREADY_SIGNED_PATTERN = /请勿重复签到|已签到|已经签到|重复签到|今日已签|already\s*sign/i;
 const RATE_LIMIT_PATTERN = /操作太频繁|过于频繁|稍后再试|请稍候|too many requests|rate limit/i;
+const TOKEN_EXPIRED_PATTERN = /token\s*已过期|已过期|登录已过期|expired/i;
 const TOKEN_INVALID_PATTERN = /非法请求|未登录|请登录|登录已|授权|token/i;
 
-if (typeof $request !== "undefined") {
+// token 是 JWT，payload 里有 iat/exp，实测 TTL 恰好 24 小时且 refreshFlag=1 不延长。
+// 所以要在本地先算过期时间：过期了就别再打 5 个请求，直接提示重新抓取。
+const TOKEN_EXPIRED_KEY_MS = 60 * 1000;
+
+// 响应头里可能带轮换后的新 token（服务端滑动续期放在 header 里下发），按这些名字找。
+const RESPONSE_TOKEN_HEADERS = ["token", "x-token", "authorization", "access-token", "new-token", "refresh-token"];
+
+// Surge 的 http-response 脚本里 $request 同样存在，必须先判 $response，
+// 否则响应抓取会被当成请求抓取（奈雪模块踩过这个坑）。
+if (typeof $response !== "undefined") {
+  captureResponse();
+} else if (typeof $request !== "undefined") {
   captureRequest();
 } else {
   runSignIn();
@@ -99,6 +111,7 @@ function captureRequest() {
     phoneNumber: phoneNumber || (previous && previous.phoneNumber) || "",
     plazaCode,
     headers: pickHeaders(headers),
+    tokenExp: readTokenExp(token),
     capturedAt: new Date().toISOString(),
     version: SCRIPT_VERSION,
   });
@@ -142,6 +155,43 @@ function pickHeaders(headers) {
   return picked;
 }
 
+/* ------------------------------ 跟随轮换 token ------------------------------ */
+
+// 小程序的 token 只有 24 小时，服务端可能通过响应头下发新 token（滑动续期）。
+// 一旦发现，立刻落库，后续请求就用新的。
+function captureResponse() {
+  const headers = ($response && $response.headers) || {};
+  const fresh = findResponseToken(headers);
+  if (!fresh) {
+    $done({});
+    return;
+  }
+
+  const state = readStateRaw();
+  if (!state || state.token === fresh) {
+    $done({});
+    return;
+  }
+
+  const next = Object.assign({}, state, {
+    token: fresh,
+    tokenExp: readTokenExp(fresh),
+    tokenUpdatedAt: new Date().toISOString(),
+  });
+  writeState(next);
+  log(`响应头下发新 token，已更新（过期时间 ${formatTime(readTokenExp(fresh)) || "未知"}）`);
+  $notification.post(SCRIPT_NAME, "token 已自动续期", `新 token 过期时间 ${formatTime(readTokenExp(fresh)) || "未知"}。`);
+  $done({});
+}
+
+function findResponseToken(headers) {
+  for (let i = 0; i < RESPONSE_TOKEN_HEADERS.length; i += 1) {
+    const value = getHeader(headers, RESPONSE_TOKEN_HEADERS[i]);
+    if (value && readTokenExp(value)) return value;
+  }
+  return "";
+}
+
 /* ------------------------------ 定时签到 ------------------------------ */
 
 function runSignIn() {
@@ -156,10 +206,30 @@ function runSignIn() {
   const deadline = Date.now() + TOTAL_BUDGET_MS;
   log(`v${SCRIPT_VERSION} 开始，memberId=${maskValue(state.memberId)}`);
 
+  logTokenLifetime(state);
+  const expired = tokenExpiredAt(state);
+  if (expired) {
+    const message = `token 已于 ${formatTime(expired)} 过期（服务端 100002），本地不再发请求。请在微信中打开印享星小程序任意页面重新抓取。`;
+    log(message);
+    patchState({ lastResult: message, lastRunAt: new Date().toISOString(), lastCheck: null });
+    $notification.post(SCRIPT_NAME, "token 已过期", message);
+    $done();
+    return;
+  }
+
   // 与小程序启动时一致：带 refreshFlag=1 续期，失败不影响签到。
   sendGet(state, DEFAULT_PLAZAS[0], `${PATH_REFRESH}?memberId=${encodeURIComponent(state.memberId)}&refreshFlag=1`, CHECK_TIMEOUT, (refresh) => {
     if (refresh.error || !refresh.json) log(`token 续期未成功：${refresh.error || preview(refresh.text)}`);
     else log(`token 续期返回：${preview(refresh.text)}`);
+    log(`续期响应头字段：${Object.keys(refresh.headers || {}).join(", ") || "无"}`);
+
+    // 续期就明确报过期，说明本地 tokenExp 判断可能不准（例如服务端提前作废），
+    // 这时立即收工，别再拿过期 token 去打 4 个必失败的请求。
+    if (refresh.json && (refresh.json.status === 100002 || TOKEN_EXPIRED_PATTERN.test(String(refresh.json.message || "")))) {
+      const message = "token 已过期（服务端 100002），请在微信中打开印享星小程序任意页面重新抓取。";
+      finish(message, { lastCheck: null, lastSignDate: undefined, tokenExp: 0 }, "token 已过期", message);
+      return;
+    }
 
     choosePlaza(state, (choice) => {
       log(`候选商场：${describeProbes(choice.probed)} → 选 ${choice.plaza}${choice.reason === "reward" ? "（当日奖励更高）" : ""}`);
@@ -404,6 +474,9 @@ function classifySign(sign) {
   if (RATE_LIMIT_PATTERN.test(message)) {
     return { ok: false, message: `服务端限流（${message}），过一会儿再手动运行一次` };
   }
+  if (json.status === 100002 || TOKEN_EXPIRED_PATTERN.test(message)) {
+    return { ok: false, message: `token 已过期（${message || "100002"}），请在微信中打开印享星小程序任意页面重新抓取` };
+  }
   if (json.status === 100001) {
     return { ok: false, message: "token 已失效（服务端返回 100001），请重新打开小程序抓取" };
   }
@@ -439,8 +512,17 @@ function readPoints(member) {
 function finish(logMessage, patch, title, body) {
   log(String(logMessage).replace(/\n/g, " / "));
   patchState(Object.assign({ lastResult: logMessage, lastRunAt: new Date().toISOString() }, patch));
-  $notification.post(SCRIPT_NAME, title, body);
+  const state = readStateRaw();
+  const hint = state && tokenExpiresWithin(state, 4 * 3600 * 1000) ? "⚠️ token 今天到期，记得打开一次小程序" : "";
+  $notification.post(SCRIPT_NAME, title, hint ? `${body}\n${hint}` : body);
   $done();
+}
+
+// token 剩余有效期小于给定毫秒数时返回 true。
+function tokenExpiresWithin(state, ms) {
+  const exp = Number(state && state.tokenExp) || readTokenExp(state && state.token);
+  if (!exp) return false;
+  return exp - Date.now() < ms;
 }
 
 /* ------------------------------ 请求 ------------------------------ */
@@ -467,6 +549,7 @@ function sendGet(state, plazaCode, path, timeoutSeconds, callback) {
   const url = ORIGIN + path;
   log(`→ GET [${plazaCode}] ${truncate(path, 120)}`);
   $httpClient.get({ url, headers: buildHeaders(state, plazaCode), timeout: timeoutSeconds }, (error, response, data) => {
+    adoptTokenFromResponse(state, response);
     callback(wrapResponse(error, response, data));
   });
 }
@@ -476,15 +559,30 @@ function sendPost(state, plazaCode, path, timeoutSeconds, callback) {
   const url = ORIGIN + path;
   log(`→ POST [${plazaCode}] ${truncate(path, 120)}（空 body）`);
   $httpClient.post({ url, headers: buildHeaders(state, plazaCode), timeout: timeoutSeconds }, (error, response, data) => {
+    adoptTokenFromResponse(state, response);
     callback(wrapResponse(error, response, data));
   });
 }
 
+// cron 的 $httpClient 请求不经过 MITM，所以响应头里的轮换 token 要在这里自己接住；
+// 接住后直接改内存里的 state，后续请求立刻用新 token。
+function adoptTokenFromResponse(state, response) {
+  const headers = (response && response.headers) || {};
+  const fresh = findResponseToken(headers);
+  if (!fresh || !state || state.token === fresh) return;
+  state.token = fresh;
+  state.tokenExp = readTokenExp(fresh);
+  state.tokenUpdatedAt = new Date().toISOString();
+  patchState({ token: fresh, tokenExp: state.tokenExp, tokenUpdatedAt: state.tokenUpdatedAt });
+  log(`响应头下发新 token，已更新（过期时间 ${formatTime(state.tokenExp) || "未知"}）`);
+}
+
 function wrapResponse(error, response, data) {
-  if (error) return { error: String(error), status: 0, text: "", json: null };
+  const headers = (response && response.headers) || {};
+  if (error) return { error: String(error), status: 0, text: "", json: null, headers };
   const status = Number((response && (response.status || response.statusCode)) || 0);
   const text = typeof data === "string" ? data : String(data == null ? "" : data);
-  return { error: "", status, text, json: safeParse(text) };
+  return { error: "", status, text, json: safeParse(text), headers };
 }
 
 /* ------------------------------ 工具 ------------------------------ */
@@ -495,6 +593,84 @@ function getHeader(headers, name) {
   const value = key ? headers[key] : undefined;
   const text = Array.isArray(value) ? value[0] : value;
   return text == null ? "" : String(text);
+}
+
+// 打印剩余有效期；不足 4 小时时明确提示需要重新抓取，免得第二天突然失败。
+function logTokenLifetime(state) {
+  const exp = Number(state && state.tokenExp) || readTokenExp(state && state.token);
+  if (!exp) {
+    log("token 过期时间未知（不是 JWT 或 payload 里没有 exp）");
+    return;
+  }
+  const leftMs = exp - Date.now();
+  const leftHours = (leftMs / 3600000).toFixed(1);
+  if (leftMs <= 0) {
+    log(`token 已于 ${formatTime(exp)} 过期`);
+    return;
+  }
+  log(`token 剩余有效期 ${leftHours} 小时（过期时间 ${formatTime(exp)}）`);
+  if (leftMs < 4 * 3600000) {
+    log("token 快过期，请在微信中打开一次印享星小程序以更新 token");
+  }
+}
+
+// JWT payload 里有 iat/exp，直接解出过期时间（毫秒）；解不出来返回 0。
+function readTokenExp(token) {
+  const text = String(token || "").trim();
+  const parts = text.split(".");
+  if (parts.length !== 3) return 0;
+  const payload = safeParse(base64UrlDecode(parts[1]));
+  const exp = payload && Number(payload.exp);
+  return Number.isFinite(exp) && exp > 0 ? exp * 1000 : 0;
+}
+
+// 已过期返回过期时间（毫秒），未过期或不知道返回 0。
+function tokenExpiredAt(state) {
+  const exp = Number(state && state.tokenExp) || readTokenExp(state && state.token);
+  if (!exp) return 0;
+  return Date.now() >= exp - TOKEN_EXPIRED_KEY_MS ? exp : 0;
+}
+
+function formatTime(ms) {
+  const value = Number(ms);
+  if (!value) return "";
+  const d = new Date(value + 8 * 3600 * 1000);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+}
+
+// JSCore 里没有 Buffer/atob，自己解 base64url。
+function base64UrlDecode(input) {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  let text = String(input || "").replace(/-/g, "+").replace(/_/g, "/").replace(/[^A-Za-z0-9+/=]/g, "");
+  while (text.length % 4) text += "=";
+  let output = "";
+  let buffer = 0;
+  let bits = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text.charAt(i);
+    if (ch === "=") break;
+    const value = alphabet.indexOf(ch);
+    if (value < 0) continue;
+    buffer = (buffer << 6) | value;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      const byte = (buffer >> bits) & 0xff;
+      output += String.fromCharCode(byte);
+    }
+  }
+  // payload 是 UTF-8
+  try {
+    return decodeURIComponent(
+      output
+        .split("")
+        .map((c) => "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2))
+        .join("")
+    );
+  } catch (error) {
+    return output;
+  }
 }
 
 function parseQuery(url) {

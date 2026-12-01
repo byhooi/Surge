@@ -59,8 +59,16 @@ function state(overrides = {}) {
   );
 }
 
-function json(body, status = 200) {
-  return { response: { status }, body: JSON.stringify(Object.assign({ status }, body)) };
+function json(body, status = 200, headers = {}) {
+  return { response: { status, headers }, body: JSON.stringify(Object.assign({ status }, body)) };
+}
+
+// 生成一个 payload 里带 exp 的假 JWT（脚本只用第二段解过期时间）。
+function makeToken(expSeconds) {
+  const payload = Buffer.from(JSON.stringify({ memberId: MEMBER, iat: expSeconds - 86400, exp: expSeconds })).toString(
+    "base64url"
+  );
+  return `eyJhbGciOiJIUzI1NiJ9.${payload}.sig`;
 }
 
 function rulesReply({ isSign = "N", status = "Y", point = 5 } = {}) {
@@ -195,6 +203,54 @@ test("抓取：更换账号会通知", async () => {
   assert.equal(result.notifications.length, 1);
   assert.equal(result.saved().token, HAR_HEADERS.token);
 });
+
+
+/* ------------------------------ token 过期 ------------------------------ */
+
+test("token 已过期：本地直接拦下，不再打接口", async () => {
+  const expiredToken = makeToken(Math.floor(Date.UTC(2026, 10, 29, 2, 0, 0) / 1000)); // 早于 clock
+  const result = await run({
+    store: new Map([[STATE_KEY, JSON.stringify(state({ token: expiredToken }))]]),
+    replies: [],
+  });
+  assert.deepEqual(result.calls, [], "token 过期后不应再发任何请求");
+  assert.equal(result.notifications.length, 1);
+  assert.equal(result.notifications[0][1], "token 已过期");
+  assert.match(result.notifications[0][2], /打开印享星小程序/);
+});
+
+test("服务端返回 100002：判过期而不是泛泛的失效", async () => {
+  const fresh = makeToken(Math.floor(clockSeconds() + 20 * 3600));
+  const result = await run({
+    store: new Map([[STATE_KEY, JSON.stringify(state({ token: fresh, tokenExp: clockSeconds() * 1000 + 20 * 3600000 }))]]),
+    replies: [
+      { response: { status: 200 }, body: JSON.stringify({ message: "token已过期", status: 100002, data: null }) },
+    ],
+  });
+  assert.equal(result.calls.length, 1, "续期报过期后应立刻收工");
+  assert.equal(result.notifications[0][1], "token 已过期");
+  assert.match(result.notifications[0][2], /100002|已过期/);
+});
+
+test("响应头下发新 token 时自动跟随", async () => {
+  const oldToken = makeToken(Math.floor(Date.UTC(2026, 10, 29, 20, 0, 0) / 1000));
+  const newToken = makeToken(Math.floor(Date.UTC(2026, 11, 2, 20, 0, 0) / 1000));
+  const result = await run({
+    store: new Map([[STATE_KEY, JSON.stringify(state({ token: oldToken, tokenExp: Date.UTC(2026, 10, 29, 20, 0, 0) }))]]),
+    replies: [
+      json({ message: "OK", data: true }, 200, { token: newToken }),
+      rulesReply({ isSign: "Y" }),
+      memberReply(133),
+    ],
+  });
+  assert.equal(result.saved().token, newToken, "应改用响应头里的新 token");
+  assert.equal(result.saved().tokenExp, Date.UTC(2026, 11, 2, 20, 0, 0));
+  assert.equal(result.notifications[0][1], "今日已签到");
+});
+
+function clockSeconds() {
+  return Math.floor(Date.UTC(2026, 10, 29, 3, 0, 0) / 1000);
+}
 
 /* ------------------------------ 商场选择 ------------------------------ */
 

@@ -398,6 +398,15 @@ test("所有候选商场都没活动：退回第一个候选仍然提交", async
 
 /* ------------------------------ 定时签到 ------------------------------ */
 
+test("今天已签到：直接退出，一个请求都不发", async () => {
+  const result = await run({
+    store: new Map([[STATE_KEY, JSON.stringify(state({ lastSignDate: "2026-11-29", lastCheck: true }))]]),
+    replies: [],
+  });
+  assert.deepEqual(result.calls, []);
+  assert.equal(result.notifications.length, 0, "已签到的重复运行不应推送");
+});
+
 test("缺少凭证：不发请求，给出操作指引", async () => {
   const result = await run({});
   assert.deepEqual(result.calls, []);

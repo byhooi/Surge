@@ -228,6 +228,15 @@ function runSignIn() {
     return;
   }
 
+  // token 只有 24 小时，定时任务一天跑多次（8-20 点每 2 小时）才能真正兜住，
+  // 所以当天已签过就直接退出：不请求、不通知、不写库。
+  const today = todayInChina();
+  if (state.lastSignDate === today && (state.lastCheck === true || state.lastResult === "already")) {
+    log(`今天（${today}）已签到，本次不再请求`);
+    $done();
+    return;
+  }
+
   const deadline = Date.now() + TOTAL_BUDGET_MS;
   log(`v${SCRIPT_VERSION} 开始，memberId=${maskValue(state.memberId)}`);
 
@@ -257,7 +266,9 @@ function runSignIn() {
     }
 
     choosePlaza(state, (choice) => {
-      log(`候选商场：${describeProbes(choice.probed)} → 选 ${choice.plaza}${choice.reason === "reward" ? "（当日奖励更高）" : ""}`);
+      log(
+        `候选商场：${describeProbes(choice.probed)} → 选 ${choice.plaza}${choice.reason === "reward" ? "（当日奖励更高）" : ""}`
+      );
       resolvePlazaName(state, choice.plaza, (plazaName) => {
         runSignForPlaza(state, choice, plazaName || choice.plaza, deadline);
       });
@@ -424,7 +435,7 @@ function pickPlaza(probed) {
     enabled.forEach((item) => {
       if ((item.rules.rewardPoint || 0) > (best.rules.rewardPoint || 0)) best = item;
     });
-    return { plaza: best.plaza, rules: best.rules, probed, reason: "reward" };
+    return { plaza: best.plaza, rules: best.rules, probed, reason: enabled.length > 1 ? "reward" : "only" };
   }
 
   const first = probed[0];

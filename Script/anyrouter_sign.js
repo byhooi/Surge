@@ -13,7 +13,9 @@ const PATH_STATUS = "/api/status";
 const CAPTURE_PATTERN = /^https:\/\/anyrouter\.top\/api\/user\/(?:auth\/refresh|self)(?:\?.*)?$/i;
 
 const MAX_ACCOUNTS = 10;
-const REQUEST_TIMEOUT = 5;
+const REQUEST_TIMEOUT = 8;
+// 签到要写库并结算额度，比查询慢；给足 20 秒，避免误判超时。
+const CHECKIN_TIMEOUT = 20;
 const MAX_ATTEMPTS = 3;
 const TOTAL_BUDGET_MS = 240000;
 // access_token 有效期只有 15 分钟，提前 60 秒续期，避免签到途中过期。
@@ -191,37 +193,55 @@ async function checkinAccount(account, getUnit) {
   const jar = newJar(account);
   await ensureAccessToken(account, jar);
 
-  // 先查状态：站点 v1.0.0-rc.52 的签到接口是幂等的，只靠 POST 返回无法区分「今天首签」和「早就签过」。
-  const month = monthInChina();
-  const state = parseResponse(await api(jar, "GET", `${PATH_CHECKIN}?month=${month}`), "签到状态");
-  if (!state || state.success !== true || !state.data || !state.data.stats) {
-    throw new Error("签到状态响应结构异常，结果未确认");
-  }
-  const stats = state.data.stats;
-  if (state.data.enabled === false) throw new Error("站点当前未开启签到活动");
-  if (stats.checked_in_today === true) {
+  // 先查状态：签到接口是幂等的，只靠 POST 返回无法区分「今天首签」和「早就签过」。
+  const state = await checkinState(jar);
+  if (!state.enabled) throw new Error("站点当前未开启签到活动");
+  if (state.checkedInToday) {
     return withQuota({ id: account.id, name: account.displayName, kind: "repeat", message: "今日已签到" }, jar, getUnit);
   }
 
-  const response = parseResponse(await api(jar, "POST", PATH_CHECKIN), "签到");
-  if (!response || response.success !== true) {
-    const message = typeof (response && response.message) === "string" ? `：${clip(response.message, 180)}` : "";
-    throw new Error(`签到未成功${message}`);
+  let result;
+  try {
+    const response = parseResponse(await api(jar, "POST", PATH_CHECKIN, { timeout: CHECKIN_TIMEOUT }), "签到");
+    if (!response || response.success !== true) {
+      const message = typeof (response && response.message) === "string" ? `：${clip(response.message, 180)}` : "";
+      throw new Error(`签到未成功${message}`);
+    }
+    const message = typeof response.message === "string" && response.message.trim()
+      ? clip(response.message, 180)
+      : "签到成功";
+    result = {
+      id: account.id,
+      name: account.displayName,
+      kind: ALREADY_SIGNED_PATTERN.test(message) ? "repeat" : "success",
+      message,
+      awarded: response.data && Number.isSafeInteger(response.data.quota_awarded) ? response.data.quota_awarded : null,
+    };
+  } catch (error) {
+    // 超时/网络错误时结果未知，用状态接口复核，避免把已经签上的当成失败。
+    const confirmed = await checkinState(jar).then((next) => next.checkedInToday, () => false);
+    if (!confirmed) throw error;
+    result = {
+      id: account.id,
+      name: account.displayName,
+      kind: "repeat",
+      message: `签到已确认（原请求${clip(errorText(error), 80)}）`,
+      awarded: null,
+    };
   }
 
-  const awarded = response.data && Number.isSafeInteger(response.data.quota_awarded) ? response.data.quota_awarded : null;
-  const message = typeof response.message === "string" && response.message.trim()
-    ? clip(response.message, 180)
-    : "签到成功";
-  const repeat = ALREADY_SIGNED_PATTERN.test(message);
-  const result = {
-    id: account.id,
-    name: account.displayName,
-    kind: repeat ? "repeat" : "success",
-    message,
-    awarded,
-  };
   return withQuota(result, jar, getUnit);
+}
+
+async function checkinState(jar) {
+  const state = parseResponse(await api(jar, "GET", `${PATH_CHECKIN}?month=${monthInChina()}`), "签到状态");
+  if (!state || state.success !== true || !state.data || !state.data.stats) {
+    throw new Error("签到状态响应结构异常，结果未确认");
+  }
+  return {
+    enabled: state.data.enabled !== false,
+    checkedInToday: state.data.stats.checked_in_today === true,
+  };
 }
 
 // 额度查询失败只影响额度文案，不能把签到判成失败。
@@ -356,11 +376,11 @@ function cookieHeader(jar, anonymous) {
     .join("; ");
 }
 
-function http(method, url, headers) {
+function http(method, url, headers, timeout) {
   const options = {
     url,
     headers,
-    timeout: REQUEST_TIMEOUT,
+    timeout: timeout || REQUEST_TIMEOUT,
     "auto-cookie": false,
     "auto-redirect": false,
     "full-header-mode": true,
@@ -391,22 +411,26 @@ function http(method, url, headers) {
 
 // 带动态验证重试的接口调用；jar 同时充当 cookie 与 token 载体。
 async function api(jar, method, path, options) {
-  const anonymous = !!(options && options.anonymous);
+  const opts = options || {};
+  const anonymous = !!opts.anonymous;
+  const timeout = opts.timeout;
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+    // 尽量贴近控制台页面的 XHR：带 Sec-Fetch-* 与语言头，POST 不带 body 也不带 Content-Type（与抓包一致）。
     const headers = {
       Accept: "application/json, text/plain, */*",
+      "Accept-Language": "zh-CN,zh-Hans;q=0.9",
       "Cache-Control": "no-cache, no-store",
       Referer: `${BASE}/profile`,
+      "Sec-Fetch-Site": "same-origin",
+      "Sec-Fetch-Mode": "cors",
+      "Sec-Fetch-Dest": "empty",
       Cookie: cookieHeader(jar, anonymous),
     };
     if (jar.userAgent) headers["User-Agent"] = jar.userAgent;
     if (jar.accessToken && !anonymous) headers.Authorization = `Bearer ${jar.accessToken}`;
-    if (method === "POST") {
-      headers["Content-Type"] = "application/json";
-      headers.Origin = BASE;
-    }
+    if (method === "POST") headers.Origin = BASE;
 
-    const response = await http(method, `${BASE}${path}`, headers);
+    const response = await http(method, `${BASE}${path}`, headers, timeout);
     mergeCookies(jar, response.headers);
 
     const challenge = [200, 403].includes(response.status) &&

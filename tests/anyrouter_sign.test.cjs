@@ -463,6 +463,26 @@ test("动态验证重试次数用尽后报错，不无限重试", async () => {
   assert.match(result.notifyText(), /动态验证失败：重试已达上限/);
 });
 
+test("签到 POST 超时后用状态接口复核，不误报失败", async () => {
+  const result = await run({
+    store: storeWith(accounts([account({ accessToken: "access-101", accessExpiresAt: NOW_SECONDS + 900 })])),
+    replies: [
+      reply(checkinStateBody({ checkedToday: false })),
+      // POST 超时：结果未知
+      { error: { message: "HTTP request timeout" } },
+      // 复核：其实已经签上了
+      reply(checkinStateBody({ checkedToday: true, count: 1 })),
+      reply(selfBody()),
+      reply({ success: true, data: { quota_per_unit: 500000 } }),
+    ],
+  });
+  const text = result.notifyText();
+  assert.match(text, /签到已确认/);
+  assert.match(text, /🟡/);
+  assert.doesNotMatch(text, /❌/);
+  assert.match(text, /剩余额度/);
+});
+
 test("额度接口失败只影响额度展示，签到结论仍然保留", async () => {
   const result = await run({
     store: storeWith(accounts([account({ accessToken: "access-101", accessExpiresAt: NOW_SECONDS + 900 })])),

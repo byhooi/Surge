@@ -1,6 +1,8 @@
 const SCRIPT_NAME = "AnyRouter 签到";
 const SCRIPT_VERSION = "2.0.0";
 const ACCOUNTS_KEY = "byhooi_anyrouter_accounts";
+// 最近一次签到结果，供 BoxJS 随时查看，不依赖日志。
+const LAST_RESULT_KEY = "byhooi_anyrouter_last_result";
 
 const BASE = "https://anyrouter.top";
 const PATH_REFRESH = "/api/user/auth/refresh";
@@ -188,6 +190,7 @@ async function runCron() {
     notifyResult(results);
   } catch (error) {
     log(`签到中断：${errorText(error)}`);
+    saveLastResult({ state: "签到失败", summary: "配置或存储错误", accounts: [], error: errorText(error) });
     notify(`${SCRIPT_NAME}｜签到失败`, "配置或存储错误", errorText(error));
   } finally {
     $done();
@@ -329,7 +332,32 @@ function notifyResult(results) {
     : count("success") === results.length ? "签到成功"
     : count("failed") || count("skipped") ? "签到完成（有异常）" : "签到完成";
   const text = results.map(accountMessage).join("\n\n") + totalsMessage(results);
+  saveLastResult({ state, summary, accounts: results });
   notify(`${SCRIPT_NAME}｜${state}（${results.length} 个账号）`, summary, text);
+}
+
+// 写入最近一次结果；失败只记日志，不能因为存储问题搞挂签到流程。
+function saveLastResult(payload) {
+  try {
+    const record = {
+      at: nowInChina(),
+      state: payload.state,
+      summary: payload.summary,
+      accounts: (payload.accounts || []).map((result) => ({
+        id: result.id,
+        name: result.name || "",
+        kind: result.kind,
+        message: redact(result.message || ""),
+        awarded: result.awarded == null ? null : result.awarded,
+        quota: result.quota || null,
+        quotaError: result.quotaError || "",
+      })),
+    };
+    if (payload.error) record.error = redact(payload.error);
+    $persistentStore.write(JSON.stringify(record), LAST_RESULT_KEY);
+  } catch (error) {
+    log(`最近结果保存失败：${errorText(error)}`);
+  }
 }
 
 function accountMessage(result) {
@@ -628,6 +656,13 @@ function validUserAgent(value) {
 function monthInChina() {
   const now = new Date(Date.now() + 8 * 3600 * 1000);
   return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+function nowInChina() {
+  const now = new Date(Date.now() + 8 * 3600 * 1000);
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${now.getUTCFullYear()}-${pad(now.getUTCMonth() + 1)}-${pad(now.getUTCDate())} ` +
+    `${pad(now.getUTCHours())}:${pad(now.getUTCMinutes())}`;
 }
 
 function redact(value) {

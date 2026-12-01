@@ -15,6 +15,7 @@ function sourceString(name) {
 
 const ACCOUNTS_KEY = sourceString("ACCOUNTS_KEY");
 const CHALLENGE_COOKIE = sourceString("CHALLENGE_COOKIE");
+const LAST_RESULT_KEY = sourceString("LAST_RESULT_KEY");
 
 const REFRESH = "/api/user/auth/refresh";
 const CHECKIN = "/api/user/checkin";
@@ -481,6 +482,25 @@ test("签到 POST 超时后用状态接口复核，不误报失败", async () =>
   assert.match(text, /🟡/);
   assert.doesNotMatch(text, /❌/);
   assert.match(text, /剩余额度/);
+});
+
+test("签到结果写入最近一次记录，供 BoxJS 回看", async () => {
+  const result = await run({
+    store: storeWith(accounts([account({ accessToken: "access-101", accessExpiresAt: NOW_SECONDS + 900 })])),
+    replies: [
+      reply(checkinStateBody({ checkedToday: false })),
+      reply(checkinBody({ awarded: 12500000 })),
+      reply(selfBody()),
+      reply({ success: true, data: { quota_per_unit: 500000 } }),
+    ],
+  });
+  const record = JSON.parse(result.store.get(LAST_RESULT_KEY));
+  assert.equal(record.state, "签到成功");
+  assert.match(record.at, /^2030-01-01 09:00$/);
+  assert.equal(record.accounts.length, 1);
+  assert.equal(record.accounts[0].kind, "success");
+  assert.equal(record.accounts[0].awarded, 12500000);
+  assert.equal(record.accounts[0].quota.remaining, 5250000);
 });
 
 test("额度接口失败只影响额度展示，签到结论仍然保留", async () => {

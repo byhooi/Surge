@@ -108,6 +108,7 @@ cookie    = 每 2 位十六进制与固定掩码 XOR 后拼回，共 40 位
 BoxJS「AnyRouter 签到」：
 
 - **账号凭证**（`byhooi_anyrouter_accounts`）：自动维护的 JSON，`{version:2, accounts:[{id, refresh, session, userAgent, displayName, accessToken, accessExpiresAt}]}`。含凭证，勿分享；清空为 `{}` 可移除全部账号。
+- **最近一次签到结果**（`byhooi_anyrouter_last_result`）：每次签到后自动写入 `{at, state, summary, accounts:[{id, name, kind, message, awarded, quota}]}`，北京时间。`console.log` 只进 Surge 内存日志，通知划掉就没了，这里可以随时回看；清空不影响签到。
 
 模块参数：
 
@@ -134,4 +135,4 @@ BoxJS「AnyRouter 签到」：
 node --test tests/anyrouter_sign.test.cjs
 ```
 
-19 个用例覆盖：refresh/self 两种抓取来源、凭证校验（缺 refresh / 非 200 / 非 JSON / ID 异常 / 缺 UA）、会话轮换与写回、10 账号上限、token 过期自动续期、有效 token 不续期、先查状态再签到、站点关闭签到、动态验证解算与重试上限、额度换算与合计、失败分类、凭证遮蔽、v1 旧存储提示。
+21 个用例覆盖：refresh/self 两种抓取来源、凭证校验（缺 refresh / 非 200 / 非 JSON / ID 异常 / 缺 UA）、会话轮换与写回、10 账号上限、token 过期自动续期、有效 token 不续期、先查状态再签到、站点关闭签到、动态验证解算与重试上限、额度换算与合计、失败分类、凭证遮蔽、v1 旧存储提示。

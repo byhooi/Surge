@@ -446,12 +446,14 @@
       "author": "@byhooi",
       "repo": "https://github.com/byhooi/Surge",
       "keys": [
-        "byhooi_anyrouter_accounts"
+        "byhooi_anyrouter_accounts",
+        "byhooi_anyrouter_last_result"
       ],
       "descs_html": [
         "<p>安装 anyrouter_sign.sgmodule 后，在已信任 Surge 证书的设备上登录 anyrouter.top，打开「个人设置」或刷新控制台，脚本会校验 <code>/api/user/auth/refresh</code> 与 <code>/api/user/self</code> 的响应并保存账号（最多 10 个），默认每日 9:30 自动签到。</p>",
         "<p>站点 v1.0.0-rc.52 起改为「刷新凭证换 access_token」：长期保存 <code>new_api_refresh</code> cookie，access_token 只有 15 分钟，脚本会自动续期并把服务端轮换后的新值写回。</p>",
-        "<p>签到走 <code>POST /api/user/checkin</code>，先查 <code>GET /api/user/checkin?month=</code> 判断今日是否已签；遇到阿里云 WAF 动态验证会在本地解出 cookie 后重试，不执行下发脚本。凭证含 refresh，请勿分享。</p>"
+        "<p>签到走 <code>POST /api/user/checkin</code>，先查 <code>GET /api/user/checkin?month=</code> 判断今日是否已签；遇到阿里云 WAF 动态验证会在本地解出 cookie 后重试，不执行下发脚本。凭证含 refresh，请勿分享。</p>",
+        "<p>每次签到结束会把结果写入「最近一次签到结果」，通知被划掉也能在 BoxJS 里回看。</p>"
       ],
       "settings": [
         {
@@ -462,6 +464,15 @@
           "autoGrow": true,
           "rows": 8,
           "desc": "自动维护的 JSON：version 2 与 accounts[]（每项含 id、refresh、session、userAgent、displayName、accessToken、accessExpiresAt）。旧版 v1 凭证已失效，清空为 {} 后重新登录抓取。"
+        },
+        {
+          "id": "byhooi_anyrouter_last_result",
+          "name": "最近一次签到结果（只读）",
+          "val": "",
+          "type": "textarea",
+          "autoGrow": true,
+          "rows": 6,
+          "desc": "脚本每次签到后自动写入，含时间、结论、每账号的结果与额度，不依赖日志。清空也不会影响签到，下次运行会重新写入。"
         }
       ],
       "scripts": [

@@ -1,5 +1,5 @@
 const SCRIPT_NAME = "印享星签到";
-const SCRIPT_VERSION = "1.3.1";
+const SCRIPT_VERSION = "1.4.0";
 const STATE_KEY = "byhooi_yinli_state";
 const PLAZAS_KEY = "byhooi_yinli_plazas";
 
@@ -210,14 +210,87 @@ function captureResponse() {
 }
 
 function findResponseToken(headers) {
+  let best = "";
+  let bestExp = 0;
+  const consider = (candidate) => {
+    const exp = readTokenExp(candidate);
+    if (exp && exp > bestExp) {
+      best = candidate;
+      bestExp = exp;
+    }
+  };
+
   for (let i = 0; i < RESPONSE_TOKEN_HEADERS.length; i += 1) {
-    const value = getHeader(headers, RESPONSE_TOKEN_HEADERS[i]);
-    if (value && readTokenExp(value)) return value;
+    consider(getHeader(headers, RESPONSE_TOKEN_HEADERS[i]));
   }
-  return "";
+
+  // 2026-12-02 实测：token 快过期（剩 0.4 小时）时，续期响应会多出 set-cookie。
+  // 新 token 可能就藏在 cookie 里，所以把 cookie 里的 JWT 也一起捞出来比较 exp。
+  ["set-cookie", "cookie"].forEach((name) => {
+    const raw = getHeader(headers, name);
+    if (!raw) return;
+    const found = extractJwt(raw);
+    if (found) consider(found);
+  });
+
+  return best;
+}
+
+// 从 "a=1; token=eyJ...; Path=/" 这种串里揪出 JWT 形态的值。
+function extractJwt(text) {
+  const match = String(text || "").match(/eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g);
+  if (!match || !match.length) return "";
+  let best = "";
+  let bestExp = 0;
+  match.forEach((item) => {
+    const exp = readTokenExp(item);
+    if (exp && exp > bestExp) {
+      best = item;
+      bestExp = exp;
+    }
+  });
+  return best;
 }
 
 /* ------------------------------ 定时签到 ------------------------------ */
+
+// 当天已签到、只为尝试续期：只打一个续期请求，不碰签到接口。
+function keepAlive(state, today) {
+  const before = state.token;
+  sendGet(state, DEFAULT_PLAZAS[0], `${PATH_REFRESH}?memberId=${encodeURIComponent(state.memberId)}&refreshFlag=1`, CHECK_TIMEOUT, (refresh) => {
+    log(`续期返回：${refresh.error || preview(refresh.text)}`);
+    log(`续期响应头字段：${Object.keys(refresh.headers || {}).join(", ") || "无"}`);
+    const cookie = getHeader(refresh.headers || {}, "set-cookie");
+    if (cookie) log(`续期下发 set-cookie：${maskJwts(cookie)}`);
+
+    const after = readStateRaw();
+    const renewed = after && after.token && after.token !== before;
+    if (renewed) {
+      log(`token 已被续期接口更换，新过期时间 ${formatTime(after.tokenExp) || "未知"}`);
+      $notification.post(
+        SCRIPT_NAME,
+        "token 已自动续期",
+        `新 token 有效期至 ${formatTime(after.tokenExp) || "未知"}，可以不用每天打开小程序了。`
+      );
+    } else if (cookie) {
+      $notification.post(
+        SCRIPT_NAME,
+        "续期下发 set-cookie 但没找到 token",
+        `cookie 名：${maskJwts(cookie)}。这次没接住，把这条通知截图发我。`
+      );
+    }
+    patchState({ lastRunAt: new Date().toISOString() });
+    $done();
+  });
+}
+
+// 打日志用：把 JWT 换成占位，其余保留（便于看结构），并截断长度。
+function maskJwts(raw) {
+  return truncate(
+    String(raw || "").replace(/eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, "<jwt>"),
+    240
+  );
+}
 
 function runSignIn() {
   const state = readState();
@@ -232,8 +305,21 @@ function runSignIn() {
   // 所以当天已签过就直接退出：不请求、不通知、不写库。
   const today = todayInChina();
   if (state.lastSignDate === today && (state.lastCheck === true || state.lastResult === "already")) {
-    log(`今天（${today}）已签到，本次不再请求`);
-    $done();
+    if (tokenExpiredAt(state)) {
+      // 今天已经签过了，token 过期也不影响今天；明天再提醒用户打开小程序即可。
+      log(`今天（${today}）已签到，token 已过期，今天不需要再处理`);
+      $done();
+      return;
+    }
+    // 已签过也要在 token 快到期时续一次：2026-12-02 观察到「token 剩 0.4 小时」时
+    // 续期响应会带 set-cookie，新 token 就在里面。续成了就能一直活下去。
+    if (!tokenExpiresWithin(state, 6 * 3600 * 1000)) {
+      log(`今天（${today}）已签到，token 还剩不少时间，本次不再请求`);
+      $done();
+      return;
+    }
+    log("今天已签到，但 token 快过期，做一次保活续期");
+    keepAlive(state, today);
     return;
   }
 

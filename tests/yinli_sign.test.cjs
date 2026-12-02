@@ -286,6 +286,86 @@ function clockSeconds() {
   return Math.floor(Date.UTC(2026, 10, 29, 3, 0, 0) / 1000);
 }
 
+/* ------------------------------ token 保活 ------------------------------ */
+
+test("当天已签且 token 还久：0 请求退出", async () => {
+  const future = Math.floor(Date.UTC(2026, 10, 30, 3, 0, 0) / 1000) + 20 * 3600;
+  const result = await run({
+    store: new Map([
+      [
+        STATE_KEY,
+        JSON.stringify(
+          state({ token: makeToken(future), tokenExp: future * 1000, lastSignDate: "2026-11-29", lastCheck: true })
+        ),
+      ],
+    ]),
+    replies: [],
+  });
+  assert.deepEqual(result.calls, []);
+  assert.equal(result.notifications.length, 0);
+});
+
+test("当天已签但 token 快过期：只发一次续期，并从 set-cookie 里接住新 token", async () => {
+  const oldExp = Math.floor(Date.UTC(2026, 10, 29, 3, 0, 0) / 1000) + 3600; // 1 小时后过期
+  const newExp = Math.floor(Date.UTC(2026, 10, 30, 5, 0, 0) / 1000); // 24 小时后的新 token
+  const result = await run({
+    store: new Map([
+      [
+        STATE_KEY,
+        JSON.stringify(
+          state({ token: makeToken(oldExp), tokenExp: oldExp * 1000, lastSignDate: "2026-11-29", lastCheck: true })
+        ),
+      ],
+    ]),
+    replies: [
+      json({ message: "OK", data: true }, 200, {
+        "set-cookie": `sid=abc; Path=/; HttpOnly, token=${makeToken(newExp)}; Path=/`,
+      }),
+    ],
+  });
+
+  assert.equal(result.calls.length, 1, "只应有续期这一个请求，不能打签到接口");
+  assert.match(result.calls[0].url, /authorizations\?memberId=.*refreshFlag=1/);
+  assert.equal(result.saved().token, makeToken(newExp), "set-cookie 里的新 token 应落库");
+  assert.equal(result.saved().tokenExp, newExp * 1000);
+  assert.equal(result.notifications[0][1], "token 已自动续期");
+});
+
+test("当天已签、token 已过期：静默退出，不发请求也不打扰", async () => {
+  const past = Math.floor(Date.UTC(2026, 10, 29, 1, 0, 0) / 1000);
+  const result = await run({
+    store: new Map([
+      [
+        STATE_KEY,
+        JSON.stringify(
+          state({ token: makeToken(past), tokenExp: past * 1000, lastSignDate: "2026-11-29", lastCheck: true })
+        ),
+      ],
+    ]),
+    replies: [],
+  });
+  assert.deepEqual(result.calls, []);
+  assert.equal(result.notifications.length, 0, "今天已签到，token 过期不该再推通知");
+});
+
+test("set-cookie 里没有 JWT 时不误判为新 token", async () => {
+  const oldExp = Math.floor(Date.UTC(2026, 10, 29, 3, 0, 0) / 1000) + 3600;
+  const result = await run({
+    store: new Map([
+      [
+        STATE_KEY,
+        JSON.stringify(
+          state({ token: makeToken(oldExp), tokenExp: oldExp * 1000, lastSignDate: "2026-11-29", lastCheck: true })
+        ),
+      ],
+    ]),
+    replies: [json({ message: "OK", data: true }, 200, { "set-cookie": "SESSION=xyz; Path=/; HttpOnly" })],
+  });
+  assert.equal(result.saved().token, makeToken(oldExp), "token 不应被改动");
+  assert.equal(result.notifications.length, 1);
+  assert.match(result.notifications[0][1], /set-cookie/);
+});
+
 /* ------------------------------ 商场选择 ------------------------------ */
 
 test("默认只签龙城万科里（不配置候选时不探别的商场）", async () => {

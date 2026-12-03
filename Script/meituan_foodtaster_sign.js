@@ -22,6 +22,7 @@ const SCRIPT_VERSION = "1.0.0";
 const STATE_KEY = "byhooi_mtfoodtaster_state";
 const STRATEGY_KEY = "byhooi_mtfoodtaster_strategy";
 const INFLIGHT_KEY = "byhooi_mtfoodtaster_inflight";
+const LOG_KEY = "byhooi_mtfoodtaster_logat";
 
 const PATH_LIST = "/wmpact/xcx/activity/list";
 const PATH_CHECK_IN = "/wmpact/mission/check/in";
@@ -30,6 +31,8 @@ const LIST_TIMEOUT = 12;
 const CHECKIN_TIMEOUT = 18;
 // 签到失败后的重试冷却，避免每次刷新活动页都打签到接口。
 const RETRY_COOLDOWN_MS = 10 * 60 * 1000;
+// 签到进行中的短锁：小程序会并发多个 activity/list，防止同时触发多次签到。
+const SIGN_LOCK_MS = 60 * 1000;
 // 脚本自己发出的请求在这个窗口内按内部请求处理，防止 http-response 递归签到。
 const INFLIGHT_WINDOW_MS = 20 * 1000;
 
@@ -105,12 +108,10 @@ function saveSnapshot(url, headers, bodyText) {
     log("写入快照失败（$persistentStore.write 返回 false）");
     return;
   }
-  // 同一批请求会并发进来，只有第一份值得记一笔。
+  // 小程序一次打开会并发几十次 activity/list，逐条记日志会刷屏；只报 token 变化。
   if (tokenChanged) {
     log(`已保存凭证：openId=${maskToken(next.openId)}`);
     $notification.post(SCRIPT_NAME, "已获取凭证", "之后打开吃货福利页会自动签到，定时任务也能跑了。");
-  } else {
-    log("请求快照已更新");
   }
 }
 
@@ -129,24 +130,35 @@ function pickHeaders(headers) {
 /* ------------------------------ 状态响应 ------------------------------ */
 
 function handleListResponse() {
+  // Surge 的 http-response 脚本不保证带 $request，拿不到时不能因此跳过处理
+  // （pattern 已经限定是 activity/list），只用它做内部请求判定。
   const url = String(($request && $request.url) || "");
-  if (pathOf(url) !== PATH_LIST) return done();
+  if (url && pathOf(url) !== PATH_LIST) return done();
   if (isInternal(url)) return done();
 
   const text = typeof $response.body === "string" ? $response.body : "";
   const json = safeParse(text);
-  if (!json || !json.data) return done();
+  if (!json || !json.data) {
+    logThrottled("response", `响应无法解析：${preview(text) || "空 body"}`);
+    return done();
+  }
 
   const checkIn = json.data.checkIn;
   // 这次请求的 queryModel 里没有 CHECK_IN 时不会有签到信息。
-  if (!checkIn || typeof checkIn !== "object") return done();
+  if (!checkIn || typeof checkIn !== "object") {
+    logThrottled("response", `响应里没有签到数据（ret=${json.ret}，data 字段：${Object.keys(json.data).join(",")}）`);
+    return done();
+  }
 
   const state = readState();
   if (!state) return done();
 
   const summary = summarizeCheckIn(checkIn, json.data.points);
-  patchState({ checkIn: summary, lastSeenAt: Date.now() });
-  log(`签到状态：${summary.isTodayCheckedIn ? "今日已签到" : "今日未签到"}，连签 ${summary.daysCheckedIn}/${summary.days} 天${summary.points != null ? `，积分 ${summary.points}` : ""}`);
+  // 同一页面会反复拉 activity/list，状态没变就不写库也不打日志。
+  if (checkInChanged(state.checkIn, summary)) {
+    patchState({ checkIn: summary, lastSeenAt: Date.now() });
+    log(`签到状态：${summary.isTodayCheckedIn ? "今日已签到" : "今日未签到"}，连签 ${summary.daysCheckedIn}/${summary.days} 天${summary.points != null ? `，积分 ${summary.points}` : ""}`);
+  }
 
   if (summary.isTodayCheckedIn) return done();
 
@@ -159,9 +171,16 @@ function handleListResponse() {
 
   const day = pickCheckInDay(checkIn);
   if (!day) {
-    log("活动列表里没有可签的卡片，跳过");
+    logThrottled("noday", `活动列表里没有可签的卡片（daysCheckedIn=${summary.daysCheckedIn}/${summary.days}）`);
     return done();
   }
+
+  if (Date.now() - Number(state.signLockAt || 0) < SIGN_LOCK_MS) {
+    logThrottled("lock", "已有签到请求在执行，跳过");
+    return done();
+  }
+  // 先占坑再发请求，并发到达的其它响应会被上面的锁挡住。
+  patchState({ signLockAt: Date.now() });
 
   log(`打开小程序触发签到：第 ${day} 天`);
   signIn(
@@ -181,6 +200,19 @@ function summarizeCheckIn(checkIn, points) {
     points: points && typeof points.amount === "number" ? points.amount : null,
     updatedAt: new Date().toISOString(),
   };
+}
+
+// 只比会影响决策的字段：updatedAt/points 每次都变，不能算变化。
+function checkInChanged(previous, next) {
+  if (!previous) return true;
+  return (
+    previous.missionSecretId !== next.missionSecretId ||
+    previous.days !== next.days ||
+    previous.daysCheckedIn !== next.daysCheckedIn ||
+    previous.isTodayCheckedIn !== next.isTodayCheckedIn ||
+    previous.currentDay !== next.currentDay ||
+    previous.canCheckInDay !== next.canCheckInDay
+  );
 }
 
 // 卡片上「今天该签第几天」：优先 isCanCheckIn，其次未完成的 currentCard。
@@ -511,6 +543,8 @@ function isInternal(url) {
   const item = safeParse(raw);
   if (!item || typeof item.at !== "number") return false;
   if (Date.now() - item.at > INFLIGHT_WINDOW_MS) return false;
+  // http-response 里拿不到 $request.url 时，退化为只看时间窗：宁可漏一次处理，也不能递归。
+  if (!url) return true;
   return item.url === url;
 }
 
@@ -586,6 +620,17 @@ function errorMessage(error) {
 
 function log(message) {
   console.log(`[${SCRIPT_NAME}] ${message}`);
+}
+
+// 同一个 tag 在 intervalMs 内只打一次，用来避免小程序并发请求刷屏。
+function logThrottled(tag, message, intervalMs) {
+  const raw = $persistentStore.read(LOG_KEY);
+  const marks = safeParse(raw) || {};
+  const last = Number(marks[tag] || 0);
+  if (Date.now() - last < (intervalMs || 60000)) return;
+  marks[tag] = Date.now();
+  $persistentStore.write(JSON.stringify(marks), LOG_KEY);
+  log(message);
 }
 
 function done() {

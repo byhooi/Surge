@@ -23,6 +23,7 @@ const STATE_KEY = "byhooi_mtfoodtaster_state";
 const STRATEGY_KEY = "byhooi_mtfoodtaster_strategy";
 const INFLIGHT_KEY = "byhooi_mtfoodtaster_inflight";
 const LOG_KEY = "byhooi_mtfoodtaster_logat";
+const RESULT_KEY = "byhooi_mtfoodtaster_last_result";
 
 const PATH_LIST = "/wmpact/xcx/activity/list";
 const PATH_CHECK_IN = "/wmpact/mission/check/in";
@@ -238,6 +239,7 @@ function runCron() {
   if (!state || !state.url || !state.headers) {
     log("缺少请求快照");
     $notification.post(SCRIPT_NAME, "缺少凭证", "请在微信里打开一次美团外卖「吃货福利」小程序。");
+    record("缺少凭证", "还没有请求快照，打开一次吃货福利小程序即可。");
     return done();
   }
 
@@ -261,7 +263,7 @@ function runCron() {
       const message = `凭证已失效：${probe.message}`;
       log(message);
       patchState({ lastResult: message });
-      $notification.post(SCRIPT_NAME, "凭证已失效", "请在微信里重新打开一次吃货福利小程序。");
+      report("凭证已失效", "请在微信里重新打开一次吃货福利小程序。");
       return done();
     }
 
@@ -269,7 +271,7 @@ function runCron() {
       const message = `查询签到状态失败：${probe.message}`;
       log(message);
       patchState({ lastResult: message });
-      $notification.post(SCRIPT_NAME, "查询签到状态失败", probe.message);
+      report("查询签到状态失败", probe.message);
       return done();
     }
 
@@ -277,6 +279,7 @@ function runCron() {
       const message = `今日已签到，连签 ${probe.checkIn.daysCheckedIn}/${probe.checkIn.days} 天`;
       log(message);
       patchState({ lastSignDate: today, lastSignOk: true, lastStrategy: probe.strategy, lastResult: message });
+      report("今日已签到", `定时任务无需提交，连签 ${probe.checkIn.daysCheckedIn}/${probe.checkIn.days} 天（探测策略：${strategyLabel(probe.strategy)}）`);
       return done();
     }
 
@@ -284,7 +287,7 @@ function runCron() {
       const message = "今天没有可签的卡片（可能需要先完成下单类任务）";
       log(message);
       patchState({ lastResult: message });
-      $notification.post(SCRIPT_NAME, "今天没有可签的卡片", message);
+      report("今天没有可签的卡片", message);
       return done();
     }
 
@@ -367,7 +370,7 @@ function signIn(task, callback) {
         lastSignOk: false,
         lastResult: message,
       });
-      $notification.post(SCRIPT_NAME, "签到失败", failures.join("\n"));
+      report("签到失败", `第 ${task.day} 天，${task.source}触发\n${failures.join("\n")}`);
       callback();
       return;
     }
@@ -397,7 +400,8 @@ function signIn(task, callback) {
             updatedAt: new Date().toISOString(),
           }),
         });
-        $notification.post(SCRIPT_NAME, "签到成功 ✅", `第 ${task.day} 天 +${award}`);
+        $notification.post(SCRIPT_NAME, "签到成功 ✅", `第 ${task.day} 天 +${award}（${strategyLabel(strategy)} · ${task.source}）`);
+        record("签到成功", `第 ${task.day} 天 +${award}，策略：${strategyLabel(strategy)}，来源：${task.source}，连签 ${task.day}/${(state.checkIn && state.checkIn.days) || 7}`);
         callback();
         return;
       }
@@ -421,7 +425,7 @@ function signIn(task, callback) {
         const message = `凭证失效：${outcome.message}`;
         log(message);
         patchState({ lastAttemptAt: Date.now(), lastResult: message });
-        $notification.post(SCRIPT_NAME, "凭证已失效", "请在微信里重新打开一次吃货福利小程序。");
+        report("凭证已失效", "请在微信里重新打开一次吃货福利小程序。");
         callback();
         return;
       }
@@ -431,7 +435,7 @@ function signIn(task, callback) {
       // 风控类错误继续换策略只会加重，直接收工。
       if (RISK_PATTERN.test(outcome.message) && !/已签/.test(outcome.message)) {
         patchState({ lastAttemptAt: Date.now(), lastResult: failures.join(" / ") });
-        $notification.post(SCRIPT_NAME, "被风控拦截", outcome.message);
+        report("被风控拦截", `${strategyLabel(strategy)}：${outcome.message}`);
         callback();
         return;
       }
@@ -620,6 +624,24 @@ function errorMessage(error) {
 
 function log(message) {
   console.log(`[${SCRIPT_NAME}] ${message}`);
+}
+
+// 推通知 + 写「最近一次签到结果」。
+function report(title, body) {
+  $notification.post(SCRIPT_NAME, title, body);
+  record(title, body);
+}
+
+// 不推通知，只写「最近一次签到结果」，让静默分支也能在 BoxJS 里回看。
+function record(title, body) {
+  const text = `${nowText()}  ${title}\n${body || ""}`.trim();
+  $persistentStore.write(text, RESULT_KEY);
+}
+
+function nowText() {
+  const now = new Date(Date.now() + 8 * 3600 * 1000);
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${now.getUTCFullYear()}-${pad(now.getUTCMonth() + 1)}-${pad(now.getUTCDate())} ${pad(now.getUTCHours())}:${pad(now.getUTCMinutes())}:${pad(now.getUTCSeconds())}`;
 }
 
 // 同一个 tag 在 intervalMs 内只打一次，用来避免小程序并发请求刷屏。

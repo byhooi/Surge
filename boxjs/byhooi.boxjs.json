@@ -489,6 +489,7 @@
       "author": "@byhooi",
       "repo": "https://github.com/byhooi/Surge",
       "keys": [
+        "byhooi_mtfoodtaster_last_result",
         "byhooi_mtfoodtaster_state",
         "byhooi_mtfoodtaster_strategy"
       ],
@@ -498,6 +499,15 @@
         "<p>快照里含 token 与设备指纹，请勿分享；清空为 <code>{}</code> 后重新打开小程序即可再次抓取。</p>"
       ],
       "settings": [
+        {
+          "id": "byhooi_mtfoodtaster_last_result",
+          "name": "最近一次签到结果（只读）",
+          "val": "",
+          "type": "textarea",
+          "autoGrow": true,
+          "rows": 4,
+          "desc": "脚本每次签到后写入：北京时间、结论、第几天、奖励、用的是「带签名」还是「去签名」、来源（小程序/定时）。不依赖日志，通知被划掉也能在这里回看。"
+        },
         {
           "id": "byhooi_mtfoodtaster_state",
           "name": "请求快照（含敏感凭证）",

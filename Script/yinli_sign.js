@@ -329,7 +329,7 @@ function runSignIn() {
   logTokenLifetime(state);
   const expired = tokenExpiredAt(state);
   if (expired) {
-    const message = `token 已于 ${formatTime(expired)} 过期（服务端 100002），本地不再发请求。请在微信中打开印享星小程序任意页面重新抓取。`;
+    const message = `token 已于 ${formatTime(expired)} 过期（按 JWT 的 exp 判定）。请在微信中打开印享星小程序任意页面重新抓取，之后当天下一次定时任务会自动补签。`;
     log(message);
     patchState({ lastResult: message, lastRunAt: new Date().toISOString(), lastCheck: null });
     $notification.post(SCRIPT_NAME, "token 已过期", message);

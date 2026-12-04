@@ -482,57 +482,6 @@
           "script_timeout": 300
         }
       ]
-    },
-    {
-      "id": "byhooi_mtfoodtaster_sign",
-      "name": "美团外卖吃货福利签到",
-      "author": "@byhooi",
-      "repo": "https://github.com/byhooi/Surge",
-      "keys": [
-        "byhooi_mtfoodtaster_last_result",
-        "byhooi_mtfoodtaster_state",
-        "byhooi_mtfoodtaster_strategy"
-      ],
-      "descs_html": [
-        "<p>安装 meituan_foodtaster_sign.sgmodule 后，在微信中打开美团外卖「吃货福利」小程序，脚本会保存活动列表请求的快照，并在<strong>每次打开福利页时用当次新鲜的 mtgsig 自动签到</strong>（实测第 2 天 +100 积分，耗时约 300ms）。</p>",
-        "<p>签到接口的 mtgsig 秒级过期，隔夜快照会被 openresty 网关 403，所以每日 8:35 的定时任务只在快照 30 分钟内新鲜时尝试，否则不发请求、只提醒你打开一次小程序。</p>",
-        "<p>快照里含 token 与设备指纹，请勿分享；清空为 <code>{}</code> 后重新打开小程序即可再次抓取。</p>"
-      ],
-      "settings": [
-        {
-          "id": "byhooi_mtfoodtaster_last_result",
-          "name": "最近一次签到结果（只读）",
-          "val": "",
-          "type": "textarea",
-          "autoGrow": true,
-          "rows": 4,
-          "desc": "脚本每次签到后写入：北京时间、结论、第几天、奖励、用的是「带签名」还是「去签名」、来源（小程序/定时）。不依赖日志，通知被划掉也能在这里回看。"
-        },
-        {
-          "id": "byhooi_mtfoodtaster_state",
-          "name": "请求快照（含敏感凭证）",
-          "val": "{}",
-          "type": "textarea",
-          "autoGrow": true,
-          "rows": 8,
-          "desc": "自动维护的 JSON：url/headers/body 为小程序活动列表请求快照，checkIn 为最近一次解析到的签到状态，lastSignDate/lastSignOk/lastStrategy/lastResult 为最近一次签到结果。请勿修改，清空为 {} 可重新抓取。"
-        },
-        {
-          "id": "byhooi_mtfoodtaster_strategy",
-          "name": "签名策略（可选）",
-          "val": "auto",
-          "type": "text",
-          "placeholder": "auto / signature / nosig",
-          "desc": "auto（默认）：先带 mtgsig，失败再试去掉签名，并记住成功的那种。signature：只用带签名的请求。nosig：只用去掉 mtgsig 的请求。一般不用改，等通知里出现「被风控拦截」或两种策略都失败时再切换排查。"
-        }
-      ],
-      "scripts": [
-        {
-          "name": "手动执行吃货福利签到",
-          "script": "https://raw.githubusercontent.com/byhooi/Surge/main/Script/meituan_foodtaster_sign.js",
-          "script_timeout": 60
-        }
-      ]
     }
   ]
 }

@@ -1,5 +1,5 @@
 const SCRIPT_NAME = "印享星签到";
-const SCRIPT_VERSION = "1.4.0";
+const SCRIPT_VERSION = "1.4.1";
 const STATE_KEY = "byhooi_yinli_state";
 const PLAZAS_KEY = "byhooi_yinli_plazas";
 
@@ -186,6 +186,7 @@ function pickHeaders(headers) {
 // 一旦发现，立刻落库，后续请求就用新的。
 function captureResponse() {
   const headers = ($response && $response.headers) || {};
+  rememberSetCookie(headers);
   const fresh = findResponseToken(headers);
   if (!fresh) {
     $done({});
@@ -285,6 +286,16 @@ function keepAlive(state, today) {
 }
 
 // 打日志用：把 JWT 换成占位，其余保留（便于看结构），并截断长度。
+// 记一条最近见过的 set-cookie（脱敏），诊断用；BoxJS 里能直接看到。
+function rememberSetCookie(headers) {
+  const raw = getHeader(headers || {}, "set-cookie");
+  if (!raw) return;
+  patchState({
+    lastSetCookie: maskJwts(raw),
+    lastSetCookieAt: new Date().toISOString(),
+  });
+}
+
 function maskJwts(raw) {
   return truncate(
     String(raw || "").replace(/eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, "<jwt>"),
@@ -692,6 +703,7 @@ function sendPost(state, plazaCode, path, timeoutSeconds, callback) {
 // 接住后直接改内存里的 state，后续请求立刻用新 token。
 function adoptTokenFromResponse(state, response) {
   const headers = (response && response.headers) || {};
+  rememberSetCookie(headers);
   const fresh = findResponseToken(headers);
   if (!fresh || !state || state.token === fresh) return;
   state.token = fresh;

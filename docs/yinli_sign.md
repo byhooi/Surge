@@ -123,6 +123,11 @@ token 剩余有效期 0.4 小时（过期时间 2026-12-02 08:39）
 | 保活续期 | 当天已签到时不再完全静默：若 token 剩余不足 6 小时，仍会打**一次**续期请求尝试换新 token（不碰签到接口） |
 | 过期且已签 | 当天已签 + token 已过期 → 静默退出，不打请求、不推通知（今天的签到已经完成了） |
 
+**2026-12-04 补记**：token 剩 0.1 小时时续期，响应头里确实又有 `set-cookie`，但**没有**触发「响应头下发新 token」——说明 cookie 的值不是一个可解析的 JWT（可能是 WAF/会话 cookie）。为了看清它到底是什么，v1.4.1 起：
+
+- 签到流程里的续期也会打印 `续期下发 set-cookie：...`（JWT 已打码，其余原样保留）
+- 最近一次见过的 set-cookie 会存进 `state.lastSetCookie`（脱敏 + 截断）和 `state.lastSetCookieAt`，BoxJS 里直接能看
+
 如果这套跑通，理论上模块就能自我维持：每次续期在临近过期时换到新 token，不再需要你每天打开小程序。**但这条链路目前只验证到「服务端确实下发了 set-cookie」**，还没验证「set-cookie 里的值是可用的新 token」——哪天收到「token 已自动续期」通知、且第二天照常签到成功，才算真的闭环。
 
 ### 如果自动续期不成立
@@ -223,7 +228,7 @@ https://raw.githubusercontent.com/byhooi/Surge/main/Module/yinli_sign.sgmodule
 
 | Key | 说明 |
 | --- | --- |
-| `byhooi_yinli_state` | 自动维护的 JSON：`token`、`memberId`、`phoneNumber`、`plazaCode`、`headers`、`lastResult`、`lastSignDate`。含凭证，请勿分享；清空为 `{}` 后重新打开小程序即可再次抓取。 |
+| `byhooi_yinli_state` | 自动维护的 JSON：`token`、`tokenExp`、`memberId`、`phoneNumber`、`plazaCode`、`headers`、`lastResult`、`lastSignDate`，以及诊断字段 `lastSetCookie`/`lastSetCookieAt`（最近一次 set-cookie，已脱敏）。含凭证，请勿分享；清空为 `{}` 后重新打开小程序即可再次抓取。 |
 | `byhooi_yinli_plazas` | 可选。候选商场列表，逗号分隔，填 plazaCode 或商场名称均可（名称见上文别名规则）。留空表示内置默认（只有龙城万科里）。填一个就固定签那个商场，填多个就比较当日奖励取高的。 |
 
 ## 结果判定

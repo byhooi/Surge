@@ -34,6 +34,9 @@ const CHECKIN_TIMEOUT = 18;
 const RETRY_COOLDOWN_MS = 10 * 60 * 1000;
 // 签到进行中的短锁：小程序会并发多个 activity/list，防止同时触发多次签到。
 const SIGN_LOCK_MS = 60 * 1000;
+// 定时任务只在快照这个时限内才发请求。mtgsig 带毫秒时间戳，过期后网关直接 403，
+// 旧快照发请求只有坏处（白白触发风控），能用的场景本来就只有「刚打开过小程序」。
+const SNAPSHOT_TTL_MS = 30 * 60 * 1000;
 // 脚本自己发出的请求在这个窗口内按内部请求处理，防止 http-response 递归签到。
 const INFLIGHT_WINDOW_MS = 20 * 1000;
 
@@ -253,6 +256,15 @@ function runCron() {
     if (Number.isFinite(ageHours) && ageHours > 24) {
       log(`快照已 ${ageHours.toFixed(1)} 小时未更新，token 可能已失效`);
     }
+  }
+
+  const snapshotAge = state.capturedAt ? Date.now() - new Date(state.capturedAt).getTime() : Number.POSITIVE_INFINITY;
+  if (!(snapshotAge < SNAPSHOT_TTL_MS)) {
+    const message = `快照${snapshotAgeText(state) || "已过期"}，mtgsig 的时间戳早已失效，网关会直接 403。请在微信里打开一次吃货福利小程序，打开时会自动签到。`;
+    log(message);
+    patchState({ lastResult: message });
+    report("需要打开小程序签到", message);
+    return done();
   }
 
   const strategies = strategyOrder(state);

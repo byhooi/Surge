@@ -122,7 +122,16 @@ https://raw.githubusercontent.com/byhooi/Surge/main/Module/meituan_foodtaster_si
 1. Surge 开启 MITM 并安装、信任证书，确认 `offsiteact.meituan.com` 被解密（模块用 `%APPEND%` 追加）。
 2. 微信里打开「美团外卖吃货福利」小程序，进福利页/福利中心（会请求 `activity/list`）。
 3. 收到「已获取凭证」后即为抓取成功；同一次打开就会自动签到一次。
-4. 之后每天打开一次福利页即可自动签到，8:35 的定时任务是兜底。
+4. 之后每次打开福利页都会自动签到（不用点按钮）。打开时页面数据是签到前的，切一下 tab 或重进一次就能看到已签。
+
+模块参数：
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| 禁用定时 | `吃货福利签到` | 填 `#` 可停用 8:35 的定时任务，只保留「打开福利页自动签到」。既然打开就签，这个任务大部分时候只是提醒 |
+| 定时签到 | `35 8 * * *` | Cron 表达式（设备时区） |
+| 禁用抓取 | `吃货福利获取凭证` | 填 `#` 停用快照捕获与自动签到 |
+| 禁用MITM | `hostname` | 填 `#` 停用 MITM 主机名 |
 
 快照只保留 `openId`、`openIdCipher`、`csecuuid`、`csecuserid`、`deviceid`、`token`、`mt-c-token`、`mtgsig`、`content-type`、`referer`、`user-agent`、`accept-language`；`Host`、`Connection`、`Content-Length`、`Accept-Encoding` 由 Surge 重新生成。
 

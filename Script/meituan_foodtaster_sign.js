@@ -259,6 +259,15 @@ function runCron() {
   log(`v${SCRIPT_VERSION} 开始，策略：${strategies.map(strategyLabel).join(" → ")}`);
 
   probeList(state, strategies, (probe) => {
+    if (probe.blocked) {
+      const age = snapshotAgeText(state);
+      const message = `查询签到状态被网关拒绝（${probe.message}${age ? `，快照${age}` : ""}）。签名字段带毫秒时间戳，过期后网关直接 403，定时任务无法拿旧快照签到；请在微信里打开一次吃货福利小程序，打开时会自动签到。`;
+      log(message);
+      patchState({ lastResult: message });
+      report("需要打开小程序签到", message);
+      return done();
+    }
+
     if (probe.tokenInvalid) {
       const message = `凭证已失效：${probe.message}`;
       log(message);
@@ -318,6 +327,11 @@ function probeList(state, strategies, callback) {
       const outcome = classifyCheckIn("", status, text);
       if (outcome.tokenInvalid) {
         callback({ ok: false, tokenInvalid: true, message: outcome.message });
+        return;
+      }
+      // 403 是网关/WAF 直接挡掉，换策略也是同一个结果，不再浪费请求。
+      if (outcome.blocked) {
+        callback({ ok: false, blocked: true, message: outcome.message });
         return;
       }
       const json = safeParse(text);
@@ -421,6 +435,18 @@ function signIn(task, callback) {
         return;
       }
 
+      if (outcome.blocked) {
+        const message = `签到被网关拒绝（${outcome.message}）`;
+        log(message);
+        patchState({ lastAttemptAt: Date.now(), lastResult: message });
+        report(
+          "需要打开小程序签到",
+          `${message}。快照可能是几十小时前抓的，mtgsig 的时间戳已过期；请在微信里打开一次吃货福利小程序，打开时会自动签到。`
+        );
+        callback();
+        return;
+      }
+
       if (outcome.tokenInvalid) {
         const message = `凭证失效：${outcome.message}`;
         log(message);
@@ -449,7 +475,13 @@ function signIn(task, callback) {
 function classifyCheckIn(error, status, text) {
   if (error) return { ok: false, message: `网络错误：${error}` };
   const json = safeParse(text);
-  if (!json) return { ok: false, message: `HTTP ${status || "?"}：${preview(text)}` };
+  if (!json) {
+    // openresty 网关/WAF 的 403 是 HTML，与业务层的 JSON ret 不同。
+    if (Number(status) === 403 || /403\s*Forbidden/i.test(text)) {
+      return { ok: false, blocked: true, message: "HTTP 403（openresty 网关拒绝）" };
+    }
+    return { ok: false, message: `HTTP ${status || "?"}：${preview(text)}` };
+  }
 
   const ret = Number(json.ret);
   const msg = String(json.msg || json.showMsg || "").trim();
@@ -636,6 +668,19 @@ function report(title, body) {
 function record(title, body) {
   const text = `${nowText()}  ${title}\n${body || ""}`.trim();
   $persistentStore.write(text, RESULT_KEY);
+}
+
+// 把 2026-12-04 09:15:03 这类时间写成更适合人类看的一行。
+function snapshotAgeText(state) {
+  if (!state || !state.capturedAt) return "";
+  const ms = Date.now() - new Date(state.capturedAt).getTime();
+  if (!Number.isFinite(ms) || ms < 0) return "";
+  const minutes = Math.floor(ms / 60000);
+  if (minutes < 1) return "刚刚抓取";
+  if (minutes < 60) return `已抓取 ${minutes} 分钟`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `已抓取 ${hours} 小时 ${minutes % 60} 分钟`;
+  return `已抓取 ${Math.floor(hours / 24)} 天`;
 }
 
 function nowText() {

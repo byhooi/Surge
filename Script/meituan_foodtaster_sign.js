@@ -150,7 +150,7 @@ function handleListResponse() {
   const checkIn = json.data.checkIn;
   // 这次请求的 queryModel 里没有 CHECK_IN 时不会有签到信息。
   if (!checkIn || typeof checkIn !== "object") {
-    logThrottled("response", `响应里没有签到数据（ret=${json.ret}，data 字段：${Object.keys(json.data).join(",")}）`);
+    logThrottled("response", `本次响应不含签到卡片（checkIn=${checkIn === null ? "null" : typeof checkIn}），一般是该请求的 queryModel 只查了积分/邀请，跳过`);
     return done();
   }
 

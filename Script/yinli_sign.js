@@ -342,6 +342,8 @@ function runSignIn() {
     if (refresh.error || !refresh.json) log(`token 续期未成功：${refresh.error || preview(refresh.text)}`);
     else log(`token 续期返回：${preview(refresh.text)}`);
     log(`续期响应头字段：${Object.keys(refresh.headers || {}).join(", ") || "无"}`);
+    const refreshCookie = getHeader(refresh.headers || {}, "set-cookie");
+    if (refreshCookie) log(`续期下发 set-cookie：${maskJwts(refreshCookie)}`);
 
     // 续期就明确报过期，说明本地 tokenExp 判断可能不准（例如服务端提前作废），
     // 这时立即收工，别再拿过期 token 去打 4 个必失败的请求。

@@ -362,8 +362,9 @@ test("set-cookie 里没有 JWT 时不误判为新 token", async () => {
     replies: [json({ message: "OK", data: true }, 200, { "set-cookie": "SESSION=xyz; Path=/; HttpOnly" })],
   });
   assert.equal(result.saved().token, makeToken(oldExp), "token 不应被改动");
-  assert.equal(result.notifications.length, 1);
-  assert.match(result.notifications[0][1], /set-cookie/);
+  // 2026-12-05 证实这是 Max-Age=1800 的会话 cookie，不是 token：不推通知，只落库诊断
+  assert.equal(result.notifications.length, 0, "没换到 token 就不该打扰用户");
+  assert.match(result.saved().lastSetCookie, /SESSION=xyz/);
 });
 
 /* ------------------------------ 商场选择 ------------------------------ */

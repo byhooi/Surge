@@ -1,5 +1,5 @@
 const SCRIPT_NAME = "印享星签到";
-const SCRIPT_VERSION = "1.4.1";
+const SCRIPT_VERSION = "1.4.2";
 const STATE_KEY = "byhooi_yinli_state";
 const PLAZAS_KEY = "byhooi_yinli_plazas";
 
@@ -273,19 +273,16 @@ function keepAlive(state, today) {
         "token 已自动续期",
         `新 token 有效期至 ${formatTime(after.tokenExp) || "未知"}，可以不用每天打开小程序了。`
       );
-    } else if (cookie) {
-      $notification.post(
-        SCRIPT_NAME,
-        "续期下发 set-cookie 但没找到 token",
-        `cookie 名：${maskJwts(cookie)}。这次没接住，把这条通知截图发我。`
-      );
+    } else {
+      // 2026-12-05 实测：这里下发的 set-cookie 是 Max-Age=1800 的会话 cookie，不是 token。
+      // 续期拿不到新 token，所以「每天打开一次小程序」是硬性要求，不再为它推通知。
+      log("续期没有下发新 token（service 端只在登录时签发 24 小时 JWT）");
     }
     patchState({ lastRunAt: new Date().toISOString() });
     $done();
   });
 }
 
-// 打日志用：把 JWT 换成占位，其余保留（便于看结构），并截断长度。
 // 记一条最近见过的 set-cookie（脱敏），诊断用；BoxJS 里能直接看到。
 function rememberSetCookie(headers) {
   const raw = getHeader(headers || {}, "set-cookie");
@@ -296,6 +293,7 @@ function rememberSetCookie(headers) {
   });
 }
 
+// 打日志用：把 JWT 换成占位，其余保留（便于看结构），并截断长度。
 function maskJwts(raw) {
   return truncate(
     String(raw || "").replace(/eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, "<jwt>"),

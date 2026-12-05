@@ -482,6 +482,38 @@
           "script_timeout": 300
         }
       ]
+    },
+    {
+      "id": "byhooi_pptc_sign",
+      "name": "PP停车签到",
+      "author": "@byhooi",
+      "repo": "https://github.com/byhooi/Surge",
+      "keys": [
+        "byhooi_pptc_state"
+      ],
+      "descs_html": [
+        "<p>安装 pptc_sign.sgmodule 后，在微信中打开一次「PP停车」小程序任意页面，脚本会接住请求里的 <code>Authorization: Bearer</code> token，默认每日 9:10 与 21:10 自动签到。</p>",
+        "<p>签到走 <code>GET /rest/2.0/bonus/reward/acquire</code>，先查 <code>task/status</code> 判断当日是否已签（<code>cycle[].progress &gt; 0</code> 视为已签），已签就跳过，不重复提交。</p>",
+        "<p>token 由微信登录通道下发、不经过 HTTPS，脚本无法自行获取；响应头也不下发新 token（2026-12-05 抓包确认），<strong>无法自动续期</strong>。失效时会通知「凭证已失效」，重新打开一次小程序即可自动续上。state 里的 <code>lastTokenLifeHours</code> 可看出上一代 token 活了多久。store 中含 token，请勿分享。</p>"
+      ],
+      "settings": [
+        {
+          "id": "byhooi_pptc_state",
+          "name": "凭证与签到状态（含敏感 token）",
+          "val": "{}",
+          "type": "textarea",
+          "autoGrow": true,
+          "rows": 8,
+          "desc": "自动维护的 JSON：token、appId、lastSignDate、lastResult、lastRunAt 等。清空为 {} 可移除账号，之后重新打开小程序抓取。"
+        }
+      ],
+      "scripts": [
+        {
+          "name": "手动执行 PP停车签到",
+          "script": "https://raw.githubusercontent.com/byhooi/Surge/main/Script/pptc_sign.js",
+          "script_timeout": 60
+        }
+      ]
     }
   ]
 }

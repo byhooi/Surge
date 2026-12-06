@@ -47,7 +47,7 @@ token 由微信登录通道（`mmtls`，HAR 里是 `http://157.148.36.22/mmtls/.
 ```
 
 - `name` 是 **MM-DD（北京时间）**，`combo` 是连续签到天数，`value` 是当天奖励积分。
-- `progress` 是当日签到进度。抓包里**签到后**实测为 `2`（顶层 `progress` 与 `cycle[0].progress` 一致）；**签到前**的那次请求没有落在 HAR 里，因此按「`progress > 0` 即已签到」处理。
+- `progress` 是当日签到进度。抓包里**签到后**实测为 `2`（顶层 `progress` 与 `cycle[0].progress` 一致）；**2026-12-06 实机确认**：当天已签时 `progress > 0`，脚本据此判「今日已签到」并跳过 `acquire`，与小程序内状态一致。未签时的 `progress` 仍未见真实样本，脚本按「非 0 即已签」处理。
 
 `acquire` 成功时：
 
@@ -91,5 +91,6 @@ https://raw.githubusercontent.com/byhooi/Surge/main/Module/pptc_sign.sgmodule
 ## 验证边界
 
 - **抓包确认**：两个接口的路径、方法、query 参数、必需 header、成功码 `"1001"`、`acquire` 成功响应的 `payload.message`/`combo`/`value` 字段、`status` 的 `cycle[]` 结构与签到后 `progress=2`。
-- **推断未验证**：签到前 `progress` 是否为 0（HAR 里只有签到后的状态响应）；token 的实际有效期（不是 JWT，看不到 `exp`，也看不到刷新接口）；已签到时 `acquire` 的返回文案。
-- 如果第一次实机运行时通知说「今日已签到」但小程序里其实没签，说明 `progress` 语义判断错了，把那次 `task/status` 响应发出来即可修正。
+- **实机确认**（2026-12-06）：token 抓取正常；当天已签时 `task/status` 的 `progress > 0`，脚本判「今日已签到」并跳过，与小程序内状态一致。
+- **推断未验证**：签到前 `progress` 是否为 0（尚无样本）；token 的实际有效期（不是 JWT，看不到 `exp`，也看不到刷新接口）；已签到时 `acquire` 的返回文案（当前不会调用，仅作兜底识别）；`acquire` 成功后「连续签到天数」是否与 status 的 `combo` 一致。
+- 如果哪天通知说「今日已签到」但小程序里其实没签，说明 `progress` 语义变了，把那次 `task/status` 响应发出来即可修正。

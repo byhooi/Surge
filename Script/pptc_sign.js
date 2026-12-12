@@ -1,6 +1,8 @@
 const SCRIPT_NAME = "PP停车签到";
-const SCRIPT_VERSION = "1.0.0";
+const SCRIPT_VERSION = "1.0.1";
 const STATE_KEY = "byhooi_pptc_state";
+const SHORTCUT_NAME = "pp停车";
+const SHORTCUT_OPTS = { url: `shortcuts://run-shortcut?name=${encodeURIComponent(SHORTCUT_NAME)}` };
 
 // 抓包结论（2026-12-05 PP停车小程序 HAR，app_id=wxa204074068ad40ef，后端 4pyun 泊云）：
 // 1. 鉴权只靠 Authorization: Bearer <token>。token 是微信登录通道（mmtls）下发的，
@@ -110,7 +112,8 @@ function runSignIn() {
     $notification.post(
       SCRIPT_NAME,
       "缺少凭证",
-      "请在微信中打开「PP停车」小程序任意页面一次，让脚本抓到 token 后再试。"
+      "点此通知打开「PP停车」小程序抓取 token，之后重新运行即可。",
+      SHORTCUT_OPTS
     );
     $done();
     return;
@@ -240,9 +243,9 @@ function isAuthError(res) {
 }
 
 function reportAuthError() {
-  const message = "token 已失效，请在微信中打开「PP停车」小程序任意页面一次，脚本会自动接住新 token。";
+  const message = "token 已失效，点此通知打开「PP停车」小程序，脚本会自动接住新 token。";
   log(message);
-  finish(message, { lastCheck: null, lastSignDate: undefined }, "凭证已失效", message);
+  finish(message, { lastCheck: null, lastSignDate: undefined }, "凭证已失效", message, true);
 }
 
 /* ------------------------------ 结果 ------------------------------ */
@@ -275,7 +278,7 @@ function describeResponse(res) {
 }
 
 // 同一天同一个结果只推一次通知：cron 一天跑多次时，重复的失败/已签到不刷屏。
-function finish(logMessage, patch, title, body) {
+function finish(logMessage, patch, title, body, openShortcut) {
   log(String(logMessage).replace(/\n/g, " / "));
   const today = todayInChina();
   const previous = readStateRaw() || {};
@@ -290,7 +293,11 @@ function finish(logMessage, patch, title, body) {
   );
 
   if (!sameResult) {
-    $notification.post(SCRIPT_NAME, title, body);
+    if (openShortcut) {
+      $notification.post(SCRIPT_NAME, title, body, SHORTCUT_OPTS);
+    } else {
+      $notification.post(SCRIPT_NAME, title, body);
+    }
   }
   $done();
 }

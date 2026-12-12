@@ -1,7 +1,9 @@
 const SCRIPT_NAME = "印享星签到";
-const SCRIPT_VERSION = "1.4.2";
+const SCRIPT_VERSION = "1.4.3";
 const STATE_KEY = "byhooi_yinli_state";
 const PLAZAS_KEY = "byhooi_yinli_plazas";
+const SHORTCUT_NAME = "印享星";
+const SHORTCUT_OPTS = { url: `shortcuts://run-shortcut?name=${encodeURIComponent(SHORTCUT_NAME)}` };
 
 // 深圳已知有签到活动的商场：龙城万科里（签到奖励 5）、坂田万科广场（奖励未知）。其它商场（如深圳印力中心）status=N，没有签到入口。
 // 签到记录跨商场共享——同一天只能在其中一个商场签一次，所以有多个候选时会先把 rules 都探一遍，
@@ -305,7 +307,12 @@ function runSignIn() {
   const state = readState();
   if (!state) {
     log("缺少凭证");
-    $notification.post(SCRIPT_NAME, "缺少凭证", "请在微信中打开印享星小程序（任意页面）一次，让脚本抓到 token 后重试。");
+    $notification.post(
+      SCRIPT_NAME,
+      "缺少凭证",
+      "点此通知打开「印享星」小程序抓取 token，之后重新运行即可。",
+      SHORTCUT_OPTS
+    );
     $done();
     return;
   }
@@ -338,10 +345,10 @@ function runSignIn() {
   logTokenLifetime(state);
   const expired = tokenExpiredAt(state);
   if (expired) {
-    const message = `token 已于 ${formatTime(expired)} 过期（按 JWT 的 exp 判定）。请在微信中打开印享星小程序任意页面重新抓取，之后当天下一次定时任务会自动补签。`;
+    const message = `token 已于 ${formatTime(expired)} 过期（按 JWT 的 exp 判定）。点此通知打开「印享星」小程序重新抓取，之后当天下一次定时任务会自动补签。`;
     log(message);
     patchState({ lastResult: message, lastRunAt: new Date().toISOString(), lastCheck: null });
-    $notification.post(SCRIPT_NAME, "token 已过期", message);
+    $notification.post(SCRIPT_NAME, "token 已过期", message, SHORTCUT_OPTS);
     $done();
     return;
   }
@@ -357,8 +364,8 @@ function runSignIn() {
     // 续期就明确报过期，说明本地 tokenExp 判断可能不准（例如服务端提前作废），
     // 这时立即收工，别再拿过期 token 去打 4 个必失败的请求。
     if (refresh.json && (refresh.json.status === 100002 || TOKEN_EXPIRED_PATTERN.test(String(refresh.json.message || "")))) {
-      const message = "token 已过期（服务端 100002），请在微信中打开印享星小程序任意页面重新抓取。";
-      finish(message, { lastCheck: null, lastSignDate: undefined, tokenExp: 0 }, "token 已过期", message);
+      const message = "token 已过期（服务端 100002），点此通知打开「印享星」小程序重新抓取。";
+      finish(message, { lastCheck: null, lastSignDate: undefined, tokenExp: 0 }, "token 已过期", message, true);
       return;
     }
 
@@ -402,7 +409,8 @@ function runSignForPlaza(state, choice, plazaLabel, deadline) {
           `失败：${outcome.message}`,
           { lastCheck: check.signed, plazaCode: plaza, lastResult: outcome.message },
           "签到失败",
-          outcome.message
+          outcome.message,
+          true
         );
         return;
       }
@@ -414,8 +422,8 @@ function runSignForPlaza(state, choice, plazaLabel, deadline) {
       }
 
       if (Date.now() > deadline) {
-        const message = "签到请求已提交，但超出时间预算未复查，请在小程序确认。";
-        finish(message, { lastCheck: null, lastSignDate: todayInChina(), plazaCode: plaza }, "签到已提交", message);
+        const message = "签到请求已提交，但超出时间预算未复查，点此通知在小程序确认。";
+        finish(message, { lastCheck: null, lastSignDate: todayInChina(), plazaCode: plaza }, "签到已提交", message, true);
         return;
       }
 
@@ -431,8 +439,8 @@ function runSignForPlaza(state, choice, plazaLabel, deadline) {
             return;
           }
           const reason = verify.error ? `复查失败（${verify.error}）` : "状态复查仍未签到";
-          const message = `签到请求已提交，但${reason}，请稍后在小程序确认。`;
-          finish(message, { lastCheck: verify.signed, lastSignDate: todayInChina(), plazaCode: plaza }, "签到未确认", message);
+          const message = `签到请求已提交，但${reason}，点此通知在小程序确认。`;
+          finish(message, { lastCheck: verify.signed, lastSignDate: todayInChina(), plazaCode: plaza }, "签到未确认", message, true);
         });
       });
     });
@@ -642,12 +650,17 @@ function readPoints(member) {
   return Number.isFinite(value) ? value : null;
 }
 
-function finish(logMessage, patch, title, body) {
+function finish(logMessage, patch, title, body, openShortcut) {
   log(String(logMessage).replace(/\n/g, " / "));
   patchState(Object.assign({ lastResult: logMessage, lastRunAt: new Date().toISOString() }, patch));
   const state = readStateRaw();
-  const hint = state && tokenExpiresWithin(state, 4 * 3600 * 1000) ? "⚠️ token 今天到期，记得打开一次小程序" : "";
-  $notification.post(SCRIPT_NAME, title, hint ? `${body}\n${hint}` : body);
+  const hint = state && tokenExpiresWithin(state, 4 * 3600 * 1000) ? "⚠️ token 今天到期，点此通知打开小程序更新" : "";
+  const text = hint ? `${body}\n${hint}` : body;
+  if (openShortcut || hint) {
+    $notification.post(SCRIPT_NAME, title, text, SHORTCUT_OPTS);
+  } else {
+    $notification.post(SCRIPT_NAME, title, text);
+  }
   $done();
 }
 

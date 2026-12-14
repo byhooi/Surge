@@ -2,7 +2,7 @@
 
 ## 站点改版说明（重要）
 
-AnyRouter 已升级到 **v1.0.0-rc.52**，认证与签到接口全部变了，v1 的「session + `New-API-User` + `/api/user/sign_in`」方案已失效。当前实现按新版接口编写，脚本版本 `2.0.0`。
+AnyRouter 已升级到 **v1.0.0-rc.52**，认证与签到接口全部变了，v1 的「session + `New-API-User` + `/api/user/sign_in`」方案已失效。当前实现按新版接口编写，脚本版本 `2.0.1`。
 
 | 项目 | 旧（v1，已失效） | 新（v2，当前） |
 | --- | --- | --- |
@@ -135,4 +135,4 @@ BoxJS「AnyRouter 签到」：
 node --test tests/anyrouter_sign.test.cjs
 ```
 
-21 个用例覆盖：refresh/self 两种抓取来源、凭证校验（缺 refresh / 非 200 / 非 JSON / ID 异常 / 缺 UA）、会话轮换与写回、10 账号上限、token 过期自动续期、有效 token 不续期、先查状态再签到、站点关闭签到、动态验证解算与重试上限、额度换算与合计、失败分类、凭证遮蔽、v1 旧存储提示。
+22 个用例覆盖：refresh/self 两种抓取来源、凭证校验（缺 refresh / 非 200 / 非 JSON / ID 异常 / 缺 UA）、会话轮换与写回、Cookie 白名单隔离、10 账号上限、token 过期自动续期、有效 token 不续期、先查状态再签到、站点关闭签到、动态验证解算与重试上限、只读 GET 断连重试与 POST 续期不重发、额度换算与合计、失败分类、凭证遮蔽、v1 旧存储提示。

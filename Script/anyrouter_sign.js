@@ -1,5 +1,5 @@
 const SCRIPT_NAME = "AnyRouter 签到";
-const SCRIPT_VERSION = "2.0.0";
+const SCRIPT_VERSION = "2.0.1";
 const ACCOUNTS_KEY = "byhooi_anyrouter_accounts";
 // 最近一次签到结果，供 BoxJS 随时查看，不依赖日志。
 const LAST_RESULT_KEY = "byhooi_anyrouter_last_result";
@@ -19,6 +19,7 @@ const REQUEST_TIMEOUT = 8;
 // 签到要写库并结算额度，比查询慢；给足 20 秒，避免误判超时。
 const CHECKIN_TIMEOUT = 20;
 const MAX_ATTEMPTS = 3;
+const NETWORK_RETRY_DELAY_MS = 1500;
 const TOTAL_BUDGET_MS = 240000;
 // access_token 有效期只有 15 分钟，提前 60 秒续期，避免签到途中过期。
 const TOKEN_SKEW_SECONDS = 60;
@@ -147,6 +148,7 @@ async function runCron() {
     if (!accounts.length) throw new Error("没有已保存账号，请在 Surge 生效的设备上登录 anyrouter.top 并打开「个人设置」");
     secrets.push(...accounts.map((account) => account.refresh).filter(Boolean));
     secrets.push(...accounts.map((account) => account.session).filter(Boolean));
+    secrets.push(...accounts.map((account) => account.accessToken).filter(Boolean));
     log(`v${SCRIPT_VERSION} 开始签到，共 ${accounts.length} 个账号`);
 
     const deadline = Date.now() + TOTAL_BUDGET_MS;
@@ -181,6 +183,7 @@ async function runCron() {
       try {
         const result = await checkinAccount(account, getUnit);
         log(`账号 ${account.id}：${result.kind}，${result.message}`);
+        if (result.quotaError) log(`账号 ${account.id}：额度查询失败，${result.quotaError}`);
         results.push(result);
       } catch (error) {
         log(`账号 ${account.id}：失败，${errorText(error)}`);
@@ -296,12 +299,19 @@ async function ensureAccessToken(account, jar) {
   const token = result.data.access_token;
   if (!validSession(token)) throw new Error("刷新登录态返回的 access_token 无效");
   jar.accessToken = token;
+  secrets.push(token);
 
   const expiresAt = Number(result.data.access_expires_at);
   const patch = { accessToken: token, accessExpiresAt: Number.isSafeInteger(expiresAt) ? expiresAt : 0 };
   // 服务端每次刷新都会轮换 new_api_refresh，不同步写回下一次必然 401。
-  if (validSession(jar.new_api_refresh) && jar.new_api_refresh !== account.refresh) patch.refresh = jar.new_api_refresh;
-  if (validSession(jar.session) && jar.session !== account.session) patch.session = jar.session;
+  if (validSession(jar.new_api_refresh) && jar.new_api_refresh !== account.refresh) {
+    patch.refresh = jar.new_api_refresh;
+    secrets.push(patch.refresh);
+  }
+  if (validSession(jar.session) && jar.session !== account.session) {
+    patch.session = jar.session;
+    secrets.push(patch.session);
+  }
   persistAccount(account, patch);
 }
 
@@ -402,9 +412,12 @@ function newJar(account) {
   return jar;
 }
 
-function cookieHeader(jar, anonymous) {
-  return Object.keys(jar)
-    .filter((name) => jar[name] && !(anonymous && name === "accessToken"))
+// 只输出白名单里的真实 cookie，不把 jar 上挂载的 userAgent/accessToken 拼进 Cookie 头；
+// new_api_refresh 的 Path 为 /api/user/auth，仅在认证接口发送，与浏览器一致。
+function cookieHeader(jar, path) {
+  const isAuthPath = typeof path === "string" && path.indexOf("/api/user/auth") === 0;
+  return KEEP_COOKIES
+    .filter((name) => jar[name] && (name !== "new_api_refresh" || isAuthPath))
     .map((name) => `${name}=${jar[name]}`)
     .join("; ");
 }
@@ -442,13 +455,15 @@ function http(method, url, headers, timeout) {
   });
 }
 
-// 带动态验证重试的接口调用；jar 同时充当 cookie 与 token 载体。
+// 带动态验证与只读 GET 网络断连重试的接口调用；jar 同时充当 cookie 与 token 载体。
 async function api(jar, method, path, options) {
   const opts = options || {};
   const anonymous = !!opts.anonymous;
   const timeout = opts.timeout;
+  const retryNetwork = method === "GET";
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
     // 尽量贴近控制台页面的 XHR：带 Sec-Fetch-* 与语言头，POST 不带 body 也不带 Content-Type（与抓包一致）。
+    const cookie = cookieHeader(jar, path);
     const headers = {
       Accept: "application/json, text/plain, */*",
       "Accept-Language": "zh-CN,zh-Hans;q=0.9",
@@ -457,13 +472,24 @@ async function api(jar, method, path, options) {
       "Sec-Fetch-Site": "same-origin",
       "Sec-Fetch-Mode": "cors",
       "Sec-Fetch-Dest": "empty",
-      Cookie: cookieHeader(jar, anonymous),
     };
+    if (cookie) headers.Cookie = cookie;
     if (jar.userAgent) headers["User-Agent"] = jar.userAgent;
     if (jar.accessToken && !anonymous) headers.Authorization = `Bearer ${jar.accessToken}`;
     if (method === "POST") headers.Origin = BASE;
 
-    const response = await http(method, `${BASE}${path}`, headers, timeout);
+    let response;
+    try {
+      response = await http(method, `${BASE}${path}`, headers, timeout);
+    } catch (error) {
+      // 只对幂等 GET 做网络断连重试（如 Keep-Alive 复用撞上 Read stream EOF）；
+      // POST（refresh 会轮换凭证、checkin 有外层状态复核）不在这里盲目重发。
+      if (!retryNetwork || attempt === MAX_ATTEMPTS - 1) throw error;
+      const delay = NETWORK_RETRY_DELAY_MS * (attempt + 1);
+      log(`${method} ${path.split("?")[0]} 网络异常，${delay / 1000}s 后重试（${attempt + 1}/${MAX_ATTEMPTS - 1}）：${errorText(error)}`);
+      await sleep(delay);
+      continue;
+    }
     mergeCookies(jar, response.headers);
 
     const challenge = [200, 403].includes(response.status) &&
@@ -685,6 +711,11 @@ function errorText(error) {
 function clip(value, limit) {
   const text = String(value == null ? "" : value).replace(/\s+/g, " ").trim();
   return text.length > limit ? `${text.slice(0, limit)}...` : text;
+}
+
+function sleep(ms) {
+  if (typeof setTimeout !== "function" || ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function safeParse(value) {

@@ -407,9 +407,10 @@ test("access_token 过期时自动续期，并把轮换的 refresh 写回", asyn
 
   assert.equal(result.calls[0].url, "https://anyrouter.top" + REFRESH);
   assert.match(result.calls[0].headers.Cookie, /new_api_refresh=fake-refresh-101/);
-  // 后续请求用新 token，且带上轮换后的 refresh。
+  // Cookie 头只发白名单里的真实 cookie，不泄漏 userAgent/accessToken，也不把 Path=/api/user/auth 的 refresh 发给其他接口。
+  assert.doesNotMatch(result.calls[0].headers.Cookie, /userAgent=|accessToken=/);
   assert.equal(result.calls[1].headers.Authorization, "Bearer fresh-token");
-  assert.match(result.calls[1].headers.Cookie, /new_api_refresh=rotated-9/);
+  assert.doesNotMatch(result.calls[1].headers.Cookie, /userAgent=|accessToken=|new_api_refresh=/);
   assert.equal(result.saved().accounts[0].refresh, "rotated-9");
   assert.equal(result.saved().accounts[0].accessToken, "fresh-token");
 });
@@ -517,11 +518,36 @@ test("额度接口失败只影响额度展示，签到结论仍然保留", async
   assert.match(result.notifyText(), /额度查询失败/);
 });
 
+test("只读 GET 遇断连自动重试，POST 续期不重复提交", async () => {
+  const recovered = await run({
+    store: storeWith(accounts([account({ accessToken: "access-101", accessExpiresAt: NOW_SECONDS + 900 })])),
+    replies: [
+      reply(checkinStateBody({ checkedToday: false })),
+      reply(checkinBody({ awarded: 12500000 })),
+      { error: { message: "Master connection closed: Read stream EOF" } },
+      reply(selfBody()),
+      reply({ success: true, data: { quota_per_unit: 500000 } }),
+    ],
+  });
+  assert.equal(recovered.calls.filter((call) => call.url.endsWith(SELF)).length, 2);
+  assert.match(recovered.notifyText(), /剩余额度/);
+  assert.doesNotMatch(recovered.notifyText(), /额度查询失败/);
+
+  const noRetryPost = await run({
+    store: storeWith(accounts([account()])),
+    replies: [{ error: { message: "Master connection closed: Read stream EOF" } }],
+  });
+  assert.equal(noRetryPost.calls.length, 1);
+  assert.match(noRetryPost.notifyText(), /网络请求失败/);
+});
+
 test("网络错误不抛出未处理异常，按失败账号通知", async () => {
+  const err = { error: { code: "ENOTFOUND", message: "lookup failed" } };
   const result = await run({
     store: storeWith(accounts([account({ accessToken: "access-101", accessExpiresAt: NOW_SECONDS + 900 })])),
-    replies: [{ error: { code: "ENOTFOUND", message: "lookup failed" } }],
+    replies: [err, err, err],
   });
+  assert.equal(result.calls.length, 3);
   assert.match(result.notifyText(), /网络请求失败/);
   assert.match(result.notifyText(), /结果未确认/);
   assert.match(result.notifyText(), /❌ 账号 101/);

@@ -514,6 +514,38 @@
           "script_timeout": 60
         }
       ]
+    },
+    {
+      "id": "byhooi_pagoda_sign",
+      "name": "百果园签到",
+      "author": "@byhooi",
+      "repo": "https://github.com/byhooi/Surge",
+      "keys": [
+        "byhooi_pagoda_state"
+      ],
+      "descs_html": [
+        "<p>安装 pagoda_sign.sgmodule 后，在微信中打开一次「百果园」小程序任意页面，脚本会接住请求里的 <code>userToken</code> 与会员参数，默认每日 9:20 与 21:20 自动签到。</p>",
+        "<p>签到走 <code>GET /api/v1/wxmini/signIn/customer/{customerId}</code>，先查 <code>GET /api/v1/wxmini/signIn/detail/{customerId}</code> 判断当日是否已签（<code>signInStatus &gt; 0</code> 视为已签），已签就跳过，不重复提交。</p>",
+        "<p>抓包确认 <code>userToken</code> 为 64 位非 JWT 串，且业务接口响应头不下发新 token；失效时会通知「凭证已失效」，重新打开一次小程序即可自动续上。store 中含凭证与会员信息，请勿分享。</p>"
+      ],
+      "settings": [
+        {
+          "id": "byhooi_pagoda_state",
+          "name": "凭证与签到状态（含敏感凭证）",
+          "val": "{}",
+          "type": "textarea",
+          "autoGrow": true,
+          "rows": 8,
+          "desc": "自动维护的 JSON：token、customerId、headers、lastSignDate、lastResult、lastRunAt 等。清空为 {} 可移除账号，之后重新打开小程序抓取。"
+        }
+      ],
+      "scripts": [
+        {
+          "name": "手动执行百果园签到",
+          "script": "https://raw.githubusercontent.com/byhooi/Surge/main/Script/pagoda_sign.js",
+          "script_timeout": 60
+        }
+      ]
     }
   ]
 }

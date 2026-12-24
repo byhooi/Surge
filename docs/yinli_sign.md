@@ -1,5 +1,29 @@
 # 印享星（印力）签到
 
+> [!WARNING]
+> **已停用归档（2026-12-24）**：小程序升级至版本 `705`（接口版本 `20261222105136`）后，「空 body 跳过签名校验」的口子已被堵上，当前会稳定返回 `-99 系统异常`；原样重放抓包或仅改请求头时间戳均返回 `100004 用户手机时间与北京时间不一致，请调整手机时间重新购买`。在未拿到 `.wxapkg` 还原 AES 加密与 `sign` 算法前无法继续使用。模块与脚本已归档至 `Module/Backup/yinli_sign.sgmodule` 与 `Script/Backup/yinli_sign.js`，BoxJS 订阅应用已移除。
+
+## 2026-12-24 失效排查记录（11-29 vs 12-24 抓包）
+
+| 对比项 | 11-29 抓包 | 12-24 抓包 |
+| --- | --- | --- |
+| 接口版本 / 小程序包号 | `20261126153040` / `700` | `20261222105136` / `705` |
+| 签到 URL | `POST /yinli-minapp/api/v1/signDay/sign?memberId=...` | `POST /yinli-minapp/api/v1/signDay/sign`（query 里的 `memberId` 已去掉） |
+| `body.data` 密文长度 | 48 字节（3 个 AES 块） | 64 字节（4 个 AES 块） |
+| `body.iv` | `timestamp + "000"`（16 字节） | 不变，仍是 `timestamp + "000"` |
+| `sign` / `nonce` / `timestamp` | 64 位 hex / 8 位 hex / 13 位 ms | 格式不变 |
+| 空 body 请求结果 | `-2 请勿重复签到` / `200 签到成功` | `-99 系统异常`（换旧 `version`、去/留 `sign`/`nonce`/`timestamp` 均相同） |
+| 原样重放抓包结果 | `100001 非法请求` | `100004 用户手机时间与北京时间不一致，请调整手机时间重新购买` |
+| 改 header `timestamp`（含新 `nonce`、去 `sign`） | — | 仍是 `100004` |
+| JWT 有效期（`exp - iat`） | 24 小时 | 168 小时（7 天） |
+| `authorizations` 响应头 `set-cookie` | `acw_tc`（30 分钟，非 JWT） | 仍是 `acw_tc`（30 分钟，非 JWT） |
+
+验证边界：
+
+- **已确认**：空 body 方案（含线上脚本与去掉 query 参数后的空 body）现已稳定返回 `-99`；原包重放及只改 header `timestamp` 均返回 `100004`，说明时间校验读取的是 `body.iv` 或加密后的 `data` 内容而非仅看 header `timestamp`。
+- **推断 / 未验证**：`body.data` 从 3 块增至 4 块且 URL 去掉 `?memberId=...`，推断服务端把 `memberId` 等参数并入加密 body；本次抓包未出现 `/signDay/rules`、`GET /member`、`/square/plazaInfo`（首页有 `GET /api/v1/index` 含 `nowIntegral`），这些只读接口现状未验证。
+- **后续若需恢复**：因为 JWT 有效期已放宽到 7 天，若日后从电脑版微信提取 `wxeee2a26f00bc7701`（版本 `705`）的 `.wxapkg` 并还原 AES key 与 `sign` 算法，即可改为纯 JS 本地加密签名后恢复使用。
+
 ## 模块说明
 
 印享星 / 印力会员小程序（`appid=wxeee2a26f00bc7701`，宿主域 `crm.scpgroup.com.cn`）的签到接口：

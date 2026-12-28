@@ -1,5 +1,5 @@
 const SCRIPT_NAME = "九号出行 签到";
-const SCRIPT_VERSION = "1.0.1";
+const SCRIPT_VERSION = "1.0.2";
 const LEGACY_STORE_KEY = "akino";
 const LEGACY_DIRECT_KEYS = ["@akino.record.ninebot", "akino.record.ninebot"];
 const ACCOUNTS_KEY = "Ninebot.Accounts";
@@ -41,6 +41,10 @@ function readLegacyAccounts() {
 }
 
 function normalizeLegacyList(value) {
+  if (typeof value === "string") {
+    const parsed = safeParse(value);
+    return parsed === null ? [] : normalizeLegacyList(parsed);
+  }
   if (Array.isArray(value)) return value;
   if (!value || typeof value !== "object") return [];
   for (const key of ["ninebot", "accounts", "data"]) {

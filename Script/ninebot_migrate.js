@@ -1,0 +1,179 @@
+const SCRIPT_NAME = "九号出行 签到";
+const LEGACY_STORE_KEY = "akino";
+const LEGACY_DIRECT_KEYS = ["@akino.record.ninebot", "akino.record.ninebot"];
+const ACCOUNTS_KEY = "Ninebot.Accounts";
+const MIGRATION_FLAG_KEY = "Ninebot.LegacyMigrated";
+
+function safeParse(value) {
+  if (value && typeof value === "object") return value;
+  if (typeof value !== "string" || !value) return null;
+  try {
+    return JSON.parse(value);
+  } catch (error) {
+    return null;
+  }
+}
+
+function readLegacyAccounts() {
+  const candidates = [];
+  const namespace = safeParse($persistentStore.read(LEGACY_STORE_KEY));
+  if (namespace && typeof namespace === "object") {
+    const record = namespace.record;
+    if (record && typeof record === "object" && record.ninebot !== undefined) {
+      candidates.push(record.ninebot);
+    }
+    if (namespace["record.ninebot"] !== undefined) {
+      candidates.push(namespace["record.ninebot"]);
+    }
+  }
+  for (const key of LEGACY_DIRECT_KEYS) {
+    const parsed = safeParse($persistentStore.read(key));
+    if (parsed !== null) candidates.push(parsed);
+  }
+  for (const candidate of candidates) {
+    const list = normalizeLegacyList(candidate);
+    if (list.length) return list;
+  }
+  return [];
+}
+
+function normalizeLegacyList(value) {
+  if (Array.isArray(value)) return value;
+  if (!value || typeof value !== "object") return [];
+  for (const key of ["ninebot", "accounts", "data"]) {
+    if (Array.isArray(value[key])) return value[key];
+  }
+  return [];
+}
+
+function getHeader(headers, name) {
+  const target = String(name || "").toLowerCase();
+  if (Array.isArray(headers)) {
+    const found = headers.find((item) => {
+      const key = item && (item.name || item.key);
+      return String(key || "").toLowerCase() === target;
+    });
+    if (!found) return "";
+    const value = found.value !== undefined ? found.value : found.val;
+    return String(value == null ? "" : value).trim();
+  }
+  if (!headers || typeof headers !== "object") return "";
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() !== target) continue;
+    const value = headers[key];
+    if (Array.isArray(value)) return String(value[0] || "").trim();
+    return String(value == null ? "" : value).trim();
+  }
+  return "";
+}
+
+function extractLegacyAccounts(list) {
+  const accounts = [];
+  let skipped = 0;
+  for (const item of list) {
+    const headers = item && item.headers ? item.headers : {};
+    const token = getHeader(headers, "authorization");
+    if (!token) {
+      skipped += 1;
+      continue;
+    }
+    const uid = getHeader(headers, "uid") || "0";
+    accounts.push({ uid, token });
+  }
+  return { accounts, skipped };
+}
+
+function parseAccounts(raw) {
+  return String(raw || "")
+    .split(";")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => {
+      const index = part.indexOf(":");
+      if (index < 0) return { uid: "0", token: part };
+      const uid = part.slice(0, index).trim() || "0";
+      const token = part.slice(index + 1).trim();
+      return token ? { uid, token } : null;
+    })
+    .filter(Boolean);
+}
+
+function formatAccounts(accounts) {
+  return accounts.map((account) => `${account.uid || "0"}:${account.token}`).join(";");
+}
+
+function mergeAccounts(existing, legacy) {
+  const merged = existing.slice();
+  let added = 0;
+  for (const account of legacy) {
+    if (merged.some((item) => item.token === account.token)) continue;
+    const hasRealUid = account.uid && account.uid !== "0";
+    if (hasRealUid && merged.some((item) => item.uid === account.uid)) continue;
+    merged.push(account);
+    added += 1;
+  }
+  return { merged, added };
+}
+
+function notify(title, body) {
+  if (typeof $notification !== "undefined" && typeof $notification.post === "function") {
+    $notification.post(SCRIPT_NAME, title, body);
+  } else if (typeof $notify !== "undefined") {
+    $notify(SCRIPT_NAME, title, body);
+  }
+}
+
+function migrate() {
+  if ($persistentStore.read(MIGRATION_FLAG_KEY) === "1") return;
+
+  const legacyList = readLegacyAccounts();
+  if (!legacyList.length) {
+    $persistentStore.write("1", MIGRATION_FLAG_KEY);
+    console.log(`[${SCRIPT_NAME}] 未找到旧版 akino 账号记录，跳过迁移`);
+    return;
+  }
+
+  const { accounts: legacyAccounts, skipped } = extractLegacyAccounts(legacyList);
+  if (!legacyAccounts.length) {
+    $persistentStore.write("1", MIGRATION_FLAG_KEY);
+    console.log(`[${SCRIPT_NAME}] 旧版记录中没有可用的 Authorization，跳过迁移`);
+    notify("账号迁移失败", `旧版记录 ${legacyList.length} 条，均缺少 Authorization。`);
+    return;
+  }
+
+  const targetRaw = $persistentStore.read(ACCOUNTS_KEY);
+  const existing = parseAccounts(targetRaw);
+  if (targetRaw && !existing.length) {
+    console.log(`[${SCRIPT_NAME}] 新存储格式无法解析，已中止迁移`);
+    notify("账号迁移失败", "新存储 Ninebot.Accounts 无法解析，为避免覆盖未写入。");
+    return;
+  }
+
+  const { merged, added } = mergeAccounts(existing, legacyAccounts);
+  if (added > 0) {
+    if ($persistentStore.write(formatAccounts(merged), ACCOUNTS_KEY) === false) {
+      console.log(`[${SCRIPT_NAME}] 写入 Ninebot.Accounts 失败`);
+      notify("账号迁移失败", "写入新存储失败，请查看 Surge 日志。");
+      return;
+    }
+  }
+  $persistentStore.write("1", MIGRATION_FLAG_KEY);
+
+  const skippedText = skipped ? `，跳过 ${skipped} 条缺少凭证的记录` : "";
+  console.log(`[${SCRIPT_NAME}] 已迁移 ${added} 个账号，共 ${merged.length} 个账号${skippedText}`);
+  if (added > 0) {
+    notify("账号迁移完成", `已迁移 ${added} 个账号，共 ${merged.length} 个账号可签到${skippedText}。`);
+  }
+}
+
+try {
+  migrate();
+} catch (error) {
+  console.log(`[${SCRIPT_NAME}] 迁移异常: ${String(error && error.message ? error.message : error)}`);
+}
+
+if (typeof $request !== "undefined") {
+  $done({});
+} else {
+  $done();
+}

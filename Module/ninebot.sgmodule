@@ -1,13 +1,15 @@
 #!name=❀ 九号电动签到
 #!category=Record module
-#!desc=九号电动签到
-#!arguments=scriptName:九号电动签到,ckName:ninebot,cron:8 8 * * *,hostname:cn-cbu-gateway.ninebot.com,regx:^https:\/\/cn-cbu-gateway\.ninebot\.com\/portal\/api\/user-sign\/v2\/sign,path:res.msg,bodyRegx:"",isGetCookie:1, accountIndex:0
-#!arguments-desc= ☆　　╱╲*╱╲　☆\n ╱╳+▲╱　　╲　☆\n╱╱ ◢◣+　　╳╲ \n╱ +◢█◣　／　　╲☆\n☆　◢██◣   Sakura \n _▂▂█▂▂   樱花交流会·2.0.0 \n若是对你有所帮助～不妨点个star🌟!:|\n\n[参数设置]\n ├ scriptName: 脚本名称，默认由捷径生成\n ├ ckName: 变量名称，默认由捷径生成\n ├ cron: 定时运行，默认30 0 * * *\n ├ hostname: mitm域名，默认由捷径生成\n ├ regx: 匹配正则，默认由捷径生成\n ├ isGetCookie:获取ck开关，0关闭，1打开\n ├ accountIndex: 账号数组下标，默认为0\n ├ bodyRegx: 正则匹配body，默认留空\n └ path: 通知result的子路径，为空则返回全部 \n\n[脚本说明]\n├作者: @Sliverkiss\n├频道: @sliverkiss_blog\n└致谢: @mieqq、@xream、@id77
+#!desc=九号电动多账号签到，支持自动开启签到盲盒
+#!arguments=CronExp:8 8 * * *,BlindBox:1,LogLevel:info
+#!arguments-desc=CronExp:签到时间（Cron 表达式，默认每天 08:08）\nBlindBox:自动开启签到盲盒（1 开启，0 关闭）\nLogLevel:日志等级 off/error/warn/info/debug/all
 
 [Script]
-{{{scriptName}}}_获取cookie = type=http-request,pattern={{{regx}}},script-path=https://raw.githubusercontent.com/Sliverkiss/surge_auto_sign/refs/heads/main/akino.js,requires-body=1,max-size=0,argument="scriptName={{{scriptName}}}&ckName={{{ckName}}}&path={{{path}}}&isGetCookie={{{isGetCookie}}}&accountIndex={{{accountIndex}}}&bodyRegx={{{bodyRegx}}}"
+Ninebot_Migrate_Status = type=http-request,pattern=^https:\/\/cn-cbu-gateway\.ninebot\.com\/portal\/api\/user-sign\/v2\/status,requires-body=0,max-size=0,script-path=https://raw.githubusercontent.com/byhooi/Surge/main/Script/ninebot_migrate.js
+Ninebot_Migrate_Cron = type=cron,cronexp="5 8 * * *",wake-system=1,timeout=15,script-path=https://raw.githubusercontent.com/byhooi/Surge/main/Script/ninebot_migrate.js
 
-{{{scriptName}}} = type=cron,cronexp="{{{cron}}}",script-path=https://raw.githubusercontent.com/Sliverkiss/surge_auto_sign/refs/heads/main/akino.js,script-update-interval=0,timeout=3600,wake-system=1,engine=jsc,argument="scriptName={{{scriptName}}}&ckName={{{ckName}}}&path={{{path}}}&isGetCookie={{{isGetCookie}}}&accountIndex={{{accountIndex}}}&bodyRegx={{{bodyRegx}}}"
+Ninebot_Header = type=http-request,pattern=^https:\/\/cn-cbu-gateway\.ninebot\.com\/portal\/api\/user-sign\/v2\/status,requires-body=0,max-size=0,script-path=https://raw.githubusercontent.com/52Lxcloud/ScriptKit/main/Scripts/ninebot.js,argument="BlindBox={{{BlindBox}}}&LogLevel={{{LogLevel}}}"
+Ninebot_Checkin = type=cron,cronexp="{{{CronExp}}}",wake-system=1,timeout=60,script-path=https://raw.githubusercontent.com/52Lxcloud/ScriptKit/main/Scripts/ninebot.js,argument="BlindBox={{{BlindBox}}}&LogLevel={{{LogLevel}}}"
 
 [MITM]
-hostname = %APPEND% {{{hostname}}}
+hostname = %APPEND% cn-cbu-gateway.ninebot.com

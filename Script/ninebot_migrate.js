@@ -1,5 +1,5 @@
 const SCRIPT_NAME = "九号出行 签到";
-const SCRIPT_VERSION = "1.0.2";
+const SCRIPT_VERSION = "1.0.3";
 const LEGACY_STORE_KEY = "akino";
 const LEGACY_DIRECT_KEYS = ["@akino.record.ninebot", "akino.record.ninebot"];
 const ACCOUNTS_KEY = "Ninebot.Accounts";
@@ -109,6 +109,22 @@ function formatAccounts(accounts) {
   return accounts.map((account) => `${account.uid || "0"}:${account.token}`).join(";");
 }
 
+function dedupeAccounts(accounts) {
+  const result = [];
+  for (const account of accounts) {
+    const sameToken = result.findIndex((item) => item.token === account.token);
+    if (sameToken >= 0) result.splice(sameToken, 1);
+    const hasRealUid = account.uid && account.uid !== "0";
+    if (hasRealUid) {
+      for (let index = result.length - 1; index >= 0; index -= 1) {
+        if (result[index].uid === account.uid) result.splice(index, 1);
+      }
+    }
+    result.push(account);
+  }
+  return result;
+}
+
 function mergeAccounts(existing, legacy) {
   const merged = existing.slice();
   let added = 0;
@@ -131,7 +147,33 @@ function notify(title, body) {
 }
 
 function migrate() {
-  if ($persistentStore.read(MIGRATION_FLAG_KEY) === SCRIPT_VERSION) return;
+  const previousFlag = $persistentStore.read(MIGRATION_FLAG_KEY);
+  if (previousFlag === SCRIPT_VERSION) return;
+
+  const targetRaw = $persistentStore.read(ACCOUNTS_KEY);
+  const rawExisting = parseAccounts(targetRaw);
+  if (targetRaw && !rawExisting.length) {
+    console.log(`[${SCRIPT_NAME} v${SCRIPT_VERSION}] 新存储格式无法解析，已中止迁移`);
+    notify("账号迁移失败", `v${SCRIPT_VERSION}：新存储 Ninebot.Accounts 无法解析，为避免覆盖未写入。`);
+    return;
+  }
+  const existing = dedupeAccounts(rawExisting);
+
+  if (previousFlag) {
+    const removed = rawExisting.length - existing.length;
+    if (removed > 0) {
+      if ($persistentStore.write(formatAccounts(existing), ACCOUNTS_KEY) === false) {
+        console.log(`[${SCRIPT_NAME} v${SCRIPT_VERSION}] 写入 Ninebot.Accounts 失败`);
+        notify("账号清理失败", `v${SCRIPT_VERSION}：写入新存储失败，请查看 Surge 日志。`);
+        return;
+      }
+      notify("账号清理完成", `v${SCRIPT_VERSION}：已去除 ${removed} 个重复账号，当前 ${existing.length} 个账号。`);
+    } else {
+      notify("账号检查完成", `v${SCRIPT_VERSION}：当前 ${existing.length} 个账号，无重复。`);
+    }
+    $persistentStore.write(SCRIPT_VERSION, MIGRATION_FLAG_KEY);
+    return;
+  }
 
   const legacyList = readLegacyAccounts();
   if (!legacyList.length) {
@@ -149,16 +191,8 @@ function migrate() {
     return;
   }
 
-  const targetRaw = $persistentStore.read(ACCOUNTS_KEY);
-  const existing = parseAccounts(targetRaw);
-  if (targetRaw && !existing.length) {
-    console.log(`[${SCRIPT_NAME} v${SCRIPT_VERSION}] 新存储格式无法解析，已中止迁移`);
-    notify("账号迁移失败", `v${SCRIPT_VERSION}：新存储 Ninebot.Accounts 无法解析，为避免覆盖未写入。`);
-    return;
-  }
-
-  const { merged, added } = mergeAccounts(existing, legacyAccounts);
-  if (added > 0) {
+  const { merged, added } = mergeAccounts(existing, dedupeAccounts(legacyAccounts));
+  if (added > 0 || existing.length !== rawExisting.length) {
     if ($persistentStore.write(formatAccounts(merged), ACCOUNTS_KEY) === false) {
       console.log(`[${SCRIPT_NAME} v${SCRIPT_VERSION}] 写入 Ninebot.Accounts 失败`);
       notify("账号迁移失败", `v${SCRIPT_VERSION}：写入新存储失败，请查看 Surge 日志。`);

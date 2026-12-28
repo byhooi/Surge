@@ -20,6 +20,15 @@ https://raw.githubusercontent.com/byhooi/Surge/main/boxjs/byhooi.boxjs.json
 | 龙岗图书馆多账号签到 | `byhooi_lggov_sign` | `byhooi_lggov_accounts`、`byhooi_lggov_lock` | 查看/停用读者证账号、手动签到和续期；见 [使用说明](../docs/lggov_sign.md) |
 | Surge 通用重放模块 | `byhooi_surge` | `byhooi_surge_retry`、`@byhooi.record` | 配置并执行多账号请求重放 |
 | PP停车签到 | `byhooi_pptc_sign` | `byhooi_pptc_state` | 查看抓到的 token 与最近签到结果，手动签到；见 [使用说明](../docs/pptc_sign.md) |
+| 九号电动签到 | `byhooi_ninebot_sign` | `Ninebot.Accounts`、`Ninebot.BlindBox`、`Ninebot.LastResult` | 管理多账号、切换自动开盲盒、手动签到和查看最近结果 |
+
+## 九号电动签到
+
+更新 [九号电动签到模块](https://raw.githubusercontent.com/byhooi/Surge/main/Module/ninebot.sgmodule) 和 BoxJS 订阅。已迁移的账号继续使用原存储，无需重新添加。账号列表含登录凭证，请勿分享或截图。
+
+- 默认每天 08:08 按设备时区执行。保留原模块的 `CronExp`、`BlindBox` 和 `LogLevel` 参数。要暂停抓取或停用本模块的 MITM 主机名，对应参数填 `#`。
+- 在 BoxJS 保存「自动开盲盒」后，定时和手动执行都以该开关为准。未保存时，定时执行读取模块的 `BlindBox`，BoxJS 手动执行默认开启。若不想开盲盒，请先关闭开关并保存。
+- 点击「手动执行九号电动签到」后刷新页面，在「最近一次签到结果」按 UID 查看结果。已签到的账号不会重复签到，开关开启时仍会检查待开盲盒。
 
 ## 京东青龙同步
 

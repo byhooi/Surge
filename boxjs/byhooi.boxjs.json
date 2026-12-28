@@ -500,6 +500,55 @@
           "script_timeout": 60
         }
       ]
+    },
+    {
+      "id": "byhooi_ninebot_sign",
+      "name": "九号电动签到",
+      "author": "@byhooi",
+      "repo": "https://github.com/byhooi/Surge",
+      "keys": [
+        "Ninebot.Accounts",
+        "Ninebot.BlindBox",
+        "Ninebot.LastResult"
+      ],
+      "descs_html": [
+        "<p>安装 ninebot.sgmodule 后默认每日 08:08 签到。已迁移的账号无需重新添加。首次使用或凭证失效时，在九号出行 App 打开对应账号的签到页。</p>",
+        "<p>定时与手动签到共用下方开关。当天已签会跳过签到，开启自动开盲盒后仍会检查待开盲盒。账号列表含登录凭证，请勿分享或截图。</p>"
+      ],
+      "settings": [
+        {
+          "id": "Ninebot.BlindBox",
+          "name": "自动开盲盒",
+          "val": true,
+          "type": "boolean",
+          "desc": "保存后优先于模块的 BlindBox 参数。关闭后仍会签到，不会自动开启当日或历史盲盒。"
+        },
+        {
+          "id": "Ninebot.LastResult",
+          "name": "最近一次签到结果",
+          "val": "",
+          "type": "textarea",
+          "autoGrow": true,
+          "rows": 4,
+          "desc": "脚本自动更新，按 UID 分行显示执行时间、连签天数和盲盒结果。手动执行后请刷新查看。"
+        },
+        {
+          "id": "Ninebot.Accounts",
+          "name": "账号列表（含敏感凭证）",
+          "val": "",
+          "type": "textarea",
+          "autoGrow": true,
+          "rows": 4,
+          "desc": "自动维护，无需填写。账号之间以英文分号分隔。删除账号时移除对应的完整一段，清空并保存会移除全部账号。"
+        }
+      ],
+      "scripts": [
+        {
+          "name": "手动执行九号电动签到",
+          "script": "https://raw.githubusercontent.com/byhooi/Surge/main/Script/ninebot.js",
+          "script_timeout": 60
+        }
+      ]
     }
   ]
 }

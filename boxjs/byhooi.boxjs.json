@@ -442,6 +442,10 @@
       "name": "PP停车签到",
       "author": "@byhooi",
       "repo": "https://github.com/byhooi/Surge",
+      "icons": [
+        "https://raw.githubusercontent.com/byhooi/Surge/main/icon/pptc.png",
+        "https://raw.githubusercontent.com/byhooi/Surge/main/icon/pptc.png"
+      ],
       "keys": [
         "byhooi_pptc_state"
       ],

@@ -1,4 +1,5 @@
 const SCRIPT_NAME = "九号出行 签到";
+const SCRIPT_VERSION = "1.0.0";
 const LEGACY_STORE_KEY = "akino";
 const LEGACY_DIRECT_KEYS = ["@akino.record.ninebot", "akino.record.ninebot"];
 const ACCOUNTS_KEY = "Ninebot.Accounts";
@@ -129,47 +130,47 @@ function migrate() {
   const legacyList = readLegacyAccounts();
   if (!legacyList.length) {
     $persistentStore.write("1", MIGRATION_FLAG_KEY);
-    console.log(`[${SCRIPT_NAME}] 未找到旧版 akino 账号记录，跳过迁移`);
+    console.log(`[${SCRIPT_NAME} v${SCRIPT_VERSION}] 未找到旧版 akino 账号记录，跳过迁移`);
     return;
   }
 
   const { accounts: legacyAccounts, skipped } = extractLegacyAccounts(legacyList);
   if (!legacyAccounts.length) {
     $persistentStore.write("1", MIGRATION_FLAG_KEY);
-    console.log(`[${SCRIPT_NAME}] 旧版记录中没有可用的 Authorization，跳过迁移`);
-    notify("账号迁移失败", `旧版记录 ${legacyList.length} 条，均缺少 Authorization。`);
+    console.log(`[${SCRIPT_NAME} v${SCRIPT_VERSION}] 旧版记录中没有可用的 Authorization，跳过迁移`);
+    notify("账号迁移失败", `v${SCRIPT_VERSION}：旧版记录 ${legacyList.length} 条，均缺少 Authorization。`);
     return;
   }
 
   const targetRaw = $persistentStore.read(ACCOUNTS_KEY);
   const existing = parseAccounts(targetRaw);
   if (targetRaw && !existing.length) {
-    console.log(`[${SCRIPT_NAME}] 新存储格式无法解析，已中止迁移`);
-    notify("账号迁移失败", "新存储 Ninebot.Accounts 无法解析，为避免覆盖未写入。");
+    console.log(`[${SCRIPT_NAME} v${SCRIPT_VERSION}] 新存储格式无法解析，已中止迁移`);
+    notify("账号迁移失败", `v${SCRIPT_VERSION}：新存储 Ninebot.Accounts 无法解析，为避免覆盖未写入。`);
     return;
   }
 
   const { merged, added } = mergeAccounts(existing, legacyAccounts);
   if (added > 0) {
     if ($persistentStore.write(formatAccounts(merged), ACCOUNTS_KEY) === false) {
-      console.log(`[${SCRIPT_NAME}] 写入 Ninebot.Accounts 失败`);
-      notify("账号迁移失败", "写入新存储失败，请查看 Surge 日志。");
+      console.log(`[${SCRIPT_NAME} v${SCRIPT_VERSION}] 写入 Ninebot.Accounts 失败`);
+      notify("账号迁移失败", `v${SCRIPT_VERSION}：写入新存储失败，请查看 Surge 日志。`);
       return;
     }
   }
   $persistentStore.write("1", MIGRATION_FLAG_KEY);
 
   const skippedText = skipped ? `，跳过 ${skipped} 条缺少凭证的记录` : "";
-  console.log(`[${SCRIPT_NAME}] 已迁移 ${added} 个账号，共 ${merged.length} 个账号${skippedText}`);
+  console.log(`[${SCRIPT_NAME} v${SCRIPT_VERSION}] 已迁移 ${added} 个账号，共 ${merged.length} 个账号${skippedText}`);
   if (added > 0) {
-    notify("账号迁移完成", `已迁移 ${added} 个账号，共 ${merged.length} 个账号可签到${skippedText}。`);
+    notify("账号迁移完成", `v${SCRIPT_VERSION}：已迁移 ${added} 个账号，共 ${merged.length} 个账号可签到${skippedText}。`);
   }
 }
 
 try {
   migrate();
 } catch (error) {
-  console.log(`[${SCRIPT_NAME}] 迁移异常: ${String(error && error.message ? error.message : error)}`);
+  console.log(`[${SCRIPT_NAME} v${SCRIPT_VERSION}] 迁移异常: ${String(error && error.message ? error.message : error)}`);
 }
 
 if (typeof $request !== "undefined") {

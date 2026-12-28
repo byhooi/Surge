@@ -131,6 +131,7 @@ function migrate() {
   if (!legacyList.length) {
     $persistentStore.write("1", MIGRATION_FLAG_KEY);
     console.log(`[${SCRIPT_NAME} v${SCRIPT_VERSION}] 未找到旧版 akino 账号记录，跳过迁移`);
+    notify("未找到旧版账号记录", `v${SCRIPT_VERSION}：未读取到 @akino.record.ninebot，未执行迁移。`);
     return;
   }
 

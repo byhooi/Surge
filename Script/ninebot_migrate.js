@@ -1,5 +1,5 @@
 const SCRIPT_NAME = "九号出行 签到";
-const SCRIPT_VERSION = "1.0.0";
+const SCRIPT_VERSION = "1.0.1";
 const LEGACY_STORE_KEY = "akino";
 const LEGACY_DIRECT_KEYS = ["@akino.record.ninebot", "akino.record.ninebot"];
 const ACCOUNTS_KEY = "Ninebot.Accounts";
@@ -20,8 +20,10 @@ function readLegacyAccounts() {
   const namespace = safeParse($persistentStore.read(LEGACY_STORE_KEY));
   if (namespace && typeof namespace === "object") {
     const record = namespace.record;
-    if (record && typeof record === "object" && record.ninebot !== undefined) {
-      candidates.push(record.ninebot);
+    if (record && typeof record === "object") {
+      if (record.ninebot !== undefined) candidates.push(record.ninebot);
+      const keys = Object.keys(record);
+      if (keys.length) console.log(`[${SCRIPT_NAME} v${SCRIPT_VERSION}] akino.record 字段: ${keys.join(",")}`);
     }
     if (namespace["record.ninebot"] !== undefined) {
       candidates.push(namespace["record.ninebot"]);
@@ -125,11 +127,11 @@ function notify(title, body) {
 }
 
 function migrate() {
-  if ($persistentStore.read(MIGRATION_FLAG_KEY) === "1") return;
+  if ($persistentStore.read(MIGRATION_FLAG_KEY) === SCRIPT_VERSION) return;
 
   const legacyList = readLegacyAccounts();
   if (!legacyList.length) {
-    $persistentStore.write("1", MIGRATION_FLAG_KEY);
+    $persistentStore.write(SCRIPT_VERSION, MIGRATION_FLAG_KEY);
     console.log(`[${SCRIPT_NAME} v${SCRIPT_VERSION}] 未找到旧版 akino 账号记录，跳过迁移`);
     notify("未找到旧版账号记录", `v${SCRIPT_VERSION}：未读取到 @akino.record.ninebot，未执行迁移。`);
     return;
@@ -137,7 +139,7 @@ function migrate() {
 
   const { accounts: legacyAccounts, skipped } = extractLegacyAccounts(legacyList);
   if (!legacyAccounts.length) {
-    $persistentStore.write("1", MIGRATION_FLAG_KEY);
+    $persistentStore.write(SCRIPT_VERSION, MIGRATION_FLAG_KEY);
     console.log(`[${SCRIPT_NAME} v${SCRIPT_VERSION}] 旧版记录中没有可用的 Authorization，跳过迁移`);
     notify("账号迁移失败", `v${SCRIPT_VERSION}：旧版记录 ${legacyList.length} 条，均缺少 Authorization。`);
     return;
@@ -159,7 +161,7 @@ function migrate() {
       return;
     }
   }
-  $persistentStore.write("1", MIGRATION_FLAG_KEY);
+  $persistentStore.write(SCRIPT_VERSION, MIGRATION_FLAG_KEY);
 
   const skippedText = skipped ? `，跳过 ${skipped} 条缺少凭证的记录` : "";
   console.log(`[${SCRIPT_NAME} v${SCRIPT_VERSION}] 已迁移 ${added} 个账号，共 ${merged.length} 个账号${skippedText}`);

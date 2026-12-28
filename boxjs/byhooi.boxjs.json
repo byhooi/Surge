@@ -534,7 +534,7 @@
           "type": "textarea",
           "autoGrow": true,
           "rows": 4,
-          "desc": "脚本自动更新，分行显示执行时间、连签天数和盲盒结果。手动执行后请刷新查看。"
+          "desc": "脚本自动更新，按 UID 分行显示执行时间、连签天数和盲盒结果。手动执行后请刷新查看。"
         },
         {
           "id": "Ninebot.Accounts",

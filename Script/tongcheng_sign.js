@@ -1,14 +1,21 @@
 const SCRIPT_NAME = "同程旅行签到";
-const SCRIPT_VERSION = "1.0.0";
+const SCRIPT_VERSION = "1.1.0";
 const STATE_KEY = "byhooi_tongcheng_state";
 
 const ORIGIN = "https://wx.17u.cn";
 const PATH_CALENDAR = "/wxmpsign/sign/signCalendar";
 const PATH_INFO = "/wxmpsign/sign/getSignInfo";
 const PATH_SIGN = "/wxmpsign/sign/saveSignInfo";
+const PATH_TASK_DETAIL = "/qiushiinnerapi/task/detail";
+const PATH_TASK_START = "/qiushiinnerapi/task/startTask";
 
-// 与模块里的 http-request pattern 保持一致。
+// 小程序签到页的火车票查询任务，签到成功后会自动 startTask。
+const TASK_DETAIL_GUID = "taskDetail-2025-hqishsam";
+const TASK_SCHEME_GUID = "task-2025-nflygijg";
+
+// 与模块里的 http-request / http-response pattern 保持一致。
 const CAPTURE_PATTERN = /^https:\/\/wx\.17u\.cn\/wxmpsign\//;
+const LOGIN_CAPTURE_PATTERN = /^https:\/\/wx\.17u\.cn\/wechatappapi\/wxUser\/login(?:\?|$)/;
 
 // 小程序固定前端常量，仅作兜底；捕获到真实请求头后优先使用捕获值。
 const DEFAULT_UA =
@@ -25,8 +32,11 @@ const RAW_SAMPLE_LIMIT = 300;
 const ALREADY_SIGNED_PATTERN = /已签到|已经签到|重复签到|今日已签/i;
 const TOKEN_INVALID_PATTERN = /token|请重新登录|重新登录|登录(?:已)?(?:失效|过期)|未登录|未授权/i;
 
-// Surge 的 http-request 脚本里 $request 存在；cron / BoxJS 手动执行时两者都不存在。
-if (typeof $request !== "undefined") {
+// http-response 脚本里 $response 存在（同时也有 $request）；
+// http-request 脚本里只有 $request；cron / BoxJS 手动执行时两者都不存在。
+if (typeof $response !== "undefined") {
+  captureLoginResponse();
+} else if (typeof $request !== "undefined") {
   captureRequest();
 } else {
   runSignIn();
@@ -52,33 +62,31 @@ function captureRequest() {
     }
 
     const previous = readState() || {};
-    const secTk = trim(getHeader(headers, "TCSecTk")) || previous.secTk || "";
     const apmat = trim(getHeader(headers, "apmat"));
     const openId = parseApmat(apmat) || bodyOpenId($request && $request.body) || previous.openId || "";
-
     const next = Object.assign({}, previous, {
       token,
-      secTk,
       openId,
       userAgent: trim(getHeader(headers, "User-Agent")) || previous.userAgent || DEFAULT_UA,
       referer: trim(getHeader(headers, "Referer")) || previous.referer || "",
       tcVersion: trim(getHeader(headers, "TCxcxVersion")) || previous.tcVersion || DEFAULT_TC_VERSION,
       osType: trim(getHeader(headers, "osType")) || previous.osType || "1",
+      tcPrivacy: trim(getHeader(headers, "TCPrivacy")) || previous.tcPrivacy || "1",
       tcReferer: trim(getHeader(headers, "TCReferer")) || previous.tcReferer || DEFAULT_TC_REFERER,
       capturedAt: new Date().toISOString(),
       version: SCRIPT_VERSION,
     });
+    // TCSecTk 在小程序里就是 sectoken（TC-MALL-USER-TOKEN），不再使用捕获到的旧值。
+    delete next.secTk;
 
-    const tokenChanged = !previous.token || previous.token !== token;
-    const secTkChanged = !previous.secTk || previous.secTk !== secTk;
-    if (!tokenChanged && !secTkChanged) {
+    if (sameCapture(previous, next)) {
       $done({});
       return;
     }
 
     if (!writeState(next)) throw new Error("写入持久化数据失败");
     log(`已保存登录凭证 ${mask(token)}${openId ? `，openId ${mask(openId)}` : ""}`);
-    if (tokenChanged) {
+    if (!previous.token || previous.token !== token) {
       $notification.post(SCRIPT_NAME, "已获取登录凭证", "定时签到可正常执行。");
     }
   } catch (error) {
@@ -90,18 +98,81 @@ function captureRequest() {
   }
 }
 
+// 小程序重新登录时（打开小程序触发 wx.login）响应里会下发新的 sectoken，
+// 捕获后自动续期，不用等用户专门打开签到页。
+function captureLoginResponse() {
+  try {
+    const url = String((($request && $request.url) || ($response && $response.url)) || "");
+    if (!LOGIN_CAPTURE_PATTERN.test(url)) {
+      $done({});
+      return;
+    }
+
+    const json = safeParse($response && $response.body);
+    const content = (json && (json.content || json.data || json)) || {};
+    const token = trim(content.sectoken || content.secToken || "");
+    if (!token) {
+      $done({});
+      return;
+    }
+
+    const previous = readState() || {};
+    const openId = validOpenId(content.openId) || previous.openId || "";
+    const next = Object.assign({}, previous, {
+      token,
+      openId,
+      capturedAt: new Date().toISOString(),
+      version: SCRIPT_VERSION,
+    });
+    delete next.secTk;
+
+    if (sameCapture(previous, next)) {
+      $done({});
+      return;
+    }
+    if (!writeState(next)) throw new Error("写入持久化数据失败");
+    log(`已更新登录凭证 ${mask(token)}${openId ? `，openId ${mask(openId)}` : ""}`);
+    if (!previous.token || previous.token !== token) {
+      $notification.post(SCRIPT_NAME, "已获取登录凭证", "定时签到可正常执行。");
+    }
+  } catch (error) {
+    const message = String((error && error.message) || error);
+    log(`捕获登录响应失败：${message}`);
+  } finally {
+    $done({});
+  }
+}
+
+function sameCapture(previous, next) {
+  return (
+    previous.token === next.token &&
+    previous.openId === next.openId &&
+    previous.userAgent === next.userAgent &&
+    previous.referer === next.referer &&
+    previous.tcVersion === next.tcVersion &&
+    previous.osType === next.osType &&
+    previous.tcPrivacy === next.tcPrivacy &&
+    previous.tcReferer === next.tcReferer &&
+    previous.secTk === next.secTk
+  );
+}
+
+function validOpenId(value) {
+  const text = trim(value);
+  return /^[A-Za-z0-9_-]{8,64}$/.test(text) ? text : "";
+}
+
 function parseApmat(value) {
   if (!value) return "";
   const openId = String(value).split("|")[0].trim();
-  return /^[A-Za-z0-9_-]{8,64}$/.test(openId) ? openId : "";
+  return validOpenId(openId);
 }
 
 function bodyOpenId(body) {
   const json = safeParse(body);
   if (!json || typeof json !== "object") return "";
   const common = json.common && typeof json.common === "object" ? json.common : {};
-  const candidate = json.openId || common.openId || "";
-  return /^[A-Za-z0-9_-]{8,64}$/.test(String(candidate)) ? String(candidate) : "";
+  return validOpenId(json.openId || common.openId || "");
 }
 
 /* ------------------------------ 签到主流程 ------------------------------ */
@@ -126,7 +197,14 @@ function runSignIn() {
     }
     if (current.signed === true) {
       const patches = { lastCheck: true, lastSignDate: current.today || today(), checkedBeforeSign: true };
-      finish(state, describeStatus("今日已签到", current), patches, "今日已签到", describeStatus("", current));
+      complete(
+        state,
+        deadline,
+        describeStatus("今日已签到", current),
+        patches,
+        "今日已签到",
+        describeStatus("", current)
+      );
       return;
     }
     if (current.signed === null && current.error) {
@@ -164,7 +242,7 @@ function signNow(state, deadline, before) {
       if (ALREADY_SIGNED_PATTERN.test(reason)) {
         // 服务端直接回“已签到”，不谎报为本次新签成功。
         const message = describeStatus("今日已签到", before);
-        finish(state, message, { lastCheck: true, lastSignDate: today() }, "今日已签到", message);
+        complete(state, deadline, message, { lastCheck: true, lastSignDate: today() }, "今日已签到", message);
         return;
       }
       const message = `签到失败：code ${json.code == null ? "未知" : json.code} ${reason}`;
@@ -172,6 +250,8 @@ function signNow(state, deadline, before) {
       return;
     }
 
+    // saveSignInfo 成功响应里 data.totalIncome 是本次签到所得里程。
+    const gained = numberOrNull((json.data || {}).totalIncome);
     log("签到请求已接受，复查状态");
     if (Date.now() > deadline) {
       const message = "签到请求已提交，但超出时间预算未复查，请在小程序确认。";
@@ -181,8 +261,8 @@ function signNow(state, deadline, before) {
 
     queryStatus(state, deadline, (after) => {
       if (after.signed === true) {
-        const summary = describeStatus("签到成功", after, before);
-        finish(state, summary, { lastCheck: true, lastSignDate: today() }, "签到成功 ✅", summary);
+        const summary = describeStatus("签到成功", after, before, gained);
+        complete(state, deadline, summary, { lastCheck: true, lastSignDate: today() }, "签到成功 ✅", summary);
         return;
       }
       if (after.signed === false) {
@@ -266,20 +346,81 @@ function parseCalendar(result) {
   };
 }
 
+// 小程序签到页日历固定取今天起 5 天（今天 ~ 今天+4）。
 function calendarBody() {
   const center = new Date();
-  return { beginDate: shiftDate(center, -2), endDate: shiftDate(center, 2) };
+  return { beginDate: shiftDate(center, 0), endDate: shiftDate(center, 4) };
 }
 
-function describeStatus(headline, after, before) {
+function describeStatus(headline, after, before, gained) {
   const parts = [];
   if (headline) parts.push(headline);
   if (after.streak) parts.push(`连续 ${after.streak} 天`);
   else if (after.signDays) parts.push(`累计 ${after.signDays} 天`);
-  if (after.mileage != null) parts.push(`今日 +${after.mileage} 里程`);
+  if (gained != null) parts.push(`本次 +${gained} 里程`);
+  else if (after.mileage != null) parts.push(`今日 +${after.mileage} 里程`);
   else if (before && before.mileage != null) parts.push(`今日 +${before.mileage} 里程`);
   if (after.tomorrowMileage != null) parts.push(`明日 +${after.tomorrowMileage} 里程`);
   return parts.join("，") || headline || "已签到";
+}
+
+/* ------------------------------ 任务状态 ------------------------------ */
+
+// 只做小程序签到后自动做的 startTask，不伪造 finishTask / sendTaskPrize。
+function handleTask(state, deadline, callback) {
+  try {
+    if (Date.now() + 1000 > deadline) {
+      callback("");
+      return;
+    }
+    sendJson(
+      state,
+      PATH_TASK_DETAIL,
+      { detailGuid: TASK_DETAIL_GUID, schemeGuid: TASK_SCHEME_GUID },
+      CHECK_TIMEOUT,
+      (detail) => {
+        const json = (detail && detail.json) || {};
+        if (detail.error || Number(json.code) !== 0) {
+          callback("");
+          return;
+        }
+        const data = json.data || {};
+        const item = (Array.isArray(data.taskDetails) && data.taskDetails[0]) || {};
+        const status = Number(item.status);
+        const detailGuid = trim(item.detailGuid) || TASK_DETAIL_GUID;
+        const schemeGuid = trim((data.taskScheme || {}).schemeGuid) || TASK_SCHEME_GUID;
+        if (status === 0) {
+          if (Date.now() + 1000 > deadline) {
+            callback("任务待开始，请在小程序签到页查看");
+            return;
+          }
+          sendJson(state, PATH_TASK_START, { detailGuid, schemeGuid }, CHECK_TIMEOUT, (started) => {
+            const ok = started && started.json && Number(started.json.code) === 0;
+            callback(ok ? "任务已自动开始：完成一次火车票查询" : "");
+          });
+          return;
+        }
+        if (status === 1) {
+          callback("任务进行中：完成一次火车票查询后在小程序领奖励");
+          return;
+        }
+        if (status === 2) {
+          callback("任务奖励待领取，请在小程序签到页任务栏领取");
+          return;
+        }
+        callback("");
+      }
+    );
+  } catch (_) {
+    callback("");
+  }
+}
+
+function complete(state, deadline, logMessage, patch, title, body) {
+  handleTask(state, deadline, (note) => {
+    const finalBody = note ? `${body}；${note}` : body;
+    finish(state, logMessage, patch, title, finalBody);
+  });
 }
 
 function failAuth(state, reason) {
@@ -326,14 +467,15 @@ function buildHeaders(state) {
     osType: state.osType || "1",
     TCxcxVersion: state.tcVersion || DEFAULT_TC_VERSION,
     "TC-MALL-PLATFORM-CODE": "WX_MP",
-    TCPrivacy: "1",
+    TCPrivacy: state.tcPrivacy || "1",
     TCReferer: state.tcReferer || DEFAULT_TC_REFERER,
-    TCSecTk: state.secTk || state.token,
+    // 解包确认：小程序里 TCSecTk = globalData.TCsectoken = 当前 sectoken。
+    TCSecTk: state.token,
     secToken: state.token,
     "TC-MALL-USER-TOKEN": state.token,
   };
   if (state.referer) headers.Referer = state.referer;
-  if (state.openId) headers.apmat = `${state.openId}|${localStamp()}|${Math.floor(Math.random() * 1000000)}`;
+  if (state.openId) headers.apmat = `${state.openId}|${localStamp()}|${randomSixDigits()}`;
   return headers;
 }
 
@@ -394,6 +536,7 @@ function normalizeFlag(value) {
 }
 
 function numberOrNull(value) {
+  if (value == null || value === "") return null;
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
 }
@@ -421,10 +564,14 @@ function today() {
   return formatDate(new Date());
 }
 
-// 与小程序 apmat 头格式一致：openId|yyyyMMddHHmm|随机数。
+// 与小程序 apmat 头格式一致：openId|yyyyMMddHHmm|6 位随机数字（补零）。
 function localStamp() {
   const date = new Date();
   return `${date.getFullYear()}${pad2(date.getMonth() + 1)}${pad2(date.getDate())}${pad2(date.getHours())}${pad2(date.getMinutes())}`;
+}
+
+function randomSixDigits() {
+  return String(Math.floor(Math.random() * 1000000)).padStart(6, "0");
 }
 
 function pad2(value) {

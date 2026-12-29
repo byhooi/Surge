@@ -481,6 +481,10 @@
           "script": "https://raw.githubusercontent.com/byhooi/Surge/main/Script/anyrouter_sign.js",
           "script_timeout": 300
         }
+      ],
+      "icons": [
+        "https://raw.githubusercontent.com/byhooi/Surge/main/icon/anyrouter.png",
+        "https://raw.githubusercontent.com/byhooi/Surge/main/icon/anyrouter.png"
       ]
     },
     {
@@ -549,6 +553,10 @@
           "script": "https://raw.githubusercontent.com/byhooi/Surge/main/Script/pagoda_sign.js",
           "script_timeout": 60
         }
+      ],
+      "icons": [
+        "https://raw.githubusercontent.com/byhooi/Surge/main/icon/pagoda.png",
+        "https://raw.githubusercontent.com/byhooi/Surge/main/icon/pagoda.png"
       ]
     },
     {

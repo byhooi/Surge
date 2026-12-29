@@ -24,6 +24,31 @@
 - **推断 / 未验证**：`body.data` 从 3 块增至 4 块且 URL 去掉 `?memberId=...`，推断服务端把 `memberId` 等参数并入加密 body；本次抓包未出现 `/signDay/rules`、`GET /member`、`/square/plazaInfo`（首页有 `GET /api/v1/index` 含 `nowIntegral`），这些只读接口现状未验证。
 - **后续若需恢复**：因为 JWT 有效期已放宽到 7 天，若日后从电脑版微信提取 `wxeee2a26f00bc7701`（版本 `705`）的 `.wxapkg` 并还原 AES key 与 `sign` 算法，即可改为纯 JS 本地加密签名后恢复使用。
 
+## 2026-12-29 复核抓包记录（12-24 vs 12-29）
+
+抓包：`2026-12-29-080616.har`（188 条请求，`crm.scpgroup.com.cn` 77 条），本次仅做静态分析，未用真实凭证发起任何线上请求。
+
+| 对比项 | 12-24 抓包 | 12-29 抓包 |
+| --- | --- | --- |
+| 接口版本 / 小程序包号 | `20261222105136` / `705` | `20261228140734` / `705` |
+| 签到 | `POST /signDay/sign`，需 `sign`，body 4 块密文 | 不变（entry 18，签到成功，商场 `G002Z008C0006` 坂田万科广场） |
+| `signDay/rules` | 未出现 | `GET /signDay/rules?memberId=...`（**不再带 `phoneNumber`**），免签名 |
+| JWT 有效期（`exp - iat`） | 168 小时（7 天） | 168 小时（7 天），`iat 2026-12-29 08:06:19` → `exp 2027-01-05 08:06:19` |
+| `authorizations?refreshFlag=1` | 返回 `{"status":200,"data":true}` | 同上，仍不延长 token |
+
+新增接口与全量核对：
+
+- `POST /yinli-minapp/api/v1/login/extendToken`（entry 144、154）：续期接口，**仍需要 `sign` + AES 加密 body**（`body.data` 仅 16 字节，即 1 个 AES 块）。响应返回 `{"token":"...","memberId":"..."}`，但本次返回的 token 与请求头里的 token 完全相同（`iat` 一致），未见续期效果；且无密钥无法自行构造签名请求。
+- `GET /yinli-minapp/api/v1/login/wxCode?code=...&type=0&plazaCode=G001`（entry 153）：**免签名**，用 `wx.login` 的 `code` 换 token / `openId` / `unionId`；但 `code` 一次性、只能在微信内现场生成，不可复用。
+- `GET /yinli-minapp/api/v1/sns/message/memberDailyPoint/info?msgCode=POINT_MEMBER_INFO&memberId=...`（entry 19）等只读接口免签名。
+- `crm` 下 6 条 POST 中，只有 entry 69 `/index/saveException`（错误上报）不带 `sign`，其余 5 条（签到、`subscript/list`、两次 `extendToken`）全部带 `sign`。
+
+验证边界：
+
+- **已确认（静态分析）**：所有写操作（签到、续期）均需 `sign` + AES 加密 body；抓包中不存在新的免签名写入口。
+- **已尝试但未命中**：针对 5 个带 `sign` 的样本又枚举 176 组 HMAC-SHA256 / SHA-256 组合（消息拼接 `nonce+ts`、`ts+nonce`、含 `data`/`body`/`path`/`token`/`iv`，key 取 `appid`/`token`/`nonce`/`md5(appid)`/空串等）全部 0 命中；HAR 全文扫描 `aes|secret|signKey|encrypt|md5|hmac` 无 key 泄露。
+- **未验证 / 推断**：`extendToken` 在 token 临近过期时是否真的换发新 token 无法验证；结论仍与 12-24 一致——**恢复唯一可行路径是从 `.wxapkg`（版本 `705`）还原 AES key 与 `sign` 算法**。
+
 ## 模块说明
 
 印享星 / 印力会员小程序（`appid=wxeee2a26f00bc7701`，宿主域 `crm.scpgroup.com.cn`）的签到接口：

@@ -5,12 +5,8 @@
  * 注意：checkInForm 是 GET，签名数据按小程序源码为字符串 "get"；checkInRecord 是 POST，签名数据为请求 body 对象。
  */
 const SCRIPT_NAME = "深业签到";
-const SCRIPT_VERSION = "1.1.3";
+const SCRIPT_VERSION = "1.1.4";
 const STATE_KEY = "byhooi_syed_state";
-const ALIAS_KEYS = [
-  "byhooi_syed_alias_1",
-  "byhooi_syed_alias_2"
-];
 const ORIGIN = "https://molli2.sycommercial.com";
 const REST_ORIGIN = "https://rest.sycommercial.com";
 const DEFAULT_MALL_ID = "3867";
@@ -162,7 +158,7 @@ function captureMemberResponse() {
   var merged = mergeRequestHeaders(account, incoming);
   merged.Authorization = auth;
   var changed = false;
-  if (nickname && account.nickname !== nickname) {
+  if (nickname && !account.nickname) {
     account.nickname = nickname;
     changed = true;
   }
@@ -784,22 +780,9 @@ function findOrCreateAccount(state, auth, source) {
   return account;
 }
 
-function readAlias(index) {
-  if (index < 0 || index >= ALIAS_KEYS.length) return "";
-  if (typeof $persistentStore === "undefined" || !$persistentStore) return "";
-  try {
-    var value = $persistentStore.read(ALIAS_KEYS[index]);
-    return value == null ? "" : String(value).trim();
-  } catch (e) {
-    return "";
-  }
-}
-
 function accountLabel(state, account) {
   var index = state && state.accounts ? state.accounts.indexOf(account) : -1;
   var fallback = index >= 0 ? "账号" + (index + 1) : "账号";
-  var alias = readAlias(index);
-  if (alias) return truncate(alias, 24);
   var nickname = account && account.nickname ? String(account.nickname).trim() : "";
   if (nickname) return truncate(nickname, 24);
   return fallback;

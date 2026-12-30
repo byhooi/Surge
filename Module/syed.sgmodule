@@ -1,0 +1,16 @@
+#!name=深业签到
+#!desc=在微信打开一次「深业深悦荟」小程序（签到页/会员页）即可抓到令牌，之后每日定时查询签到状态并自动签名签到。令牌失效会通知重新打开小程序。
+#!arguments=定时签到:8 8 * * *,禁用抓取:深业获取凭证,禁用MITM:hostname
+#!arguments-desc=定时签到：Cron 表达式，默认每天 8:08 跑一次（设备时区）。签到前先 GET checkInForm 查询今日状态，已签到会跳过；未签到才 POST checkInRecord，成功后通知当前积分和连续签到天数。\n\n禁用抓取：输入 # 可停用令牌捕获与捕获通知。\n\n禁用MITM：输入 # 可停用 MITM 主机名。\n\n说明：按 2026-12-30 解包 wx5b5917a099c9ac4c 还原。请求签名使用 HMAC-SHA256，由脚本自动生成 X-ZHIMA-*，不重放旧签名。打开「深业深悦荟」小程序进入签到页/会员页后会自动捕获 Authorization、mallId 和手动签到时的经纬度；小程序通过 wx.login 获取 code 调 rest.sycommercial.com/v3/api?method=storeAppUser 换 access_token，模块会从登录响应和 molli2 请求头自动接住新令牌。Surge 无法在微信外调用 wx.login，令牌过期后需要重新打开小程序一次。请先信任证书并启用模块。
+#!category=🎈 Bingo
+#!system=ios
+
+[Script]
+深业签到 = type=cron,cronexp="{{{定时签到}}}",wake-system=1,timeout=60,script-path=https://raw.githubusercontent.com/byhooi/Surge/main/Script/syed_sign.js,script-update-interval=0
+
+{{{禁用抓取}}} = type=http-request,pattern=^https:\/\/molli2\.sycommercial\.com\/restful\/mall\/,requires-body=1,max-size=0,binary-body-mode=0,timeout=30,script-path=https://raw.githubusercontent.com/byhooi/Surge/main/Script/syed_sign.js,script-update-interval=0
+
+{{{禁用抓取}}}登录 = type=http-response,pattern=^https:\/\/rest\.sycommercial\.com\/v3\/api\?method=(storeAppUser|updateAppUser)(?:&|$),requires-body=1,max-size=0,binary-body-mode=0,timeout=30,script-path=https://raw.githubusercontent.com/byhooi/Surge/main/Script/syed_sign.js,script-update-interval=0
+
+[MITM]
+{{{禁用MITM}}} = %APPEND% molli2.sycommercial.com, rest.sycommercial.com

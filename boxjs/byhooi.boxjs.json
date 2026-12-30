@@ -713,6 +713,37 @@
           "script_timeout": 60
         }
       ]
+    },
+    {
+      "id": "byhooi_syed_sign",
+      "name": "深业签到",
+      "author": "@byhooi",
+      "repo": "https://github.com/byhooi/Surge",
+      "keys": [
+        "byhooi_syed_state"
+      ],
+      "descs_html": [
+        "<p>安装 syed.sgmodule 后，在微信打开深业深悦荟小程序并进入签到页/会员页一次，脚本会自动捕获登录令牌、mallId 与手动签到时的经纬度；默认每天 8:08 自动签到。</p>",
+        "<p>脚本按解包小程序还原 HMAC-SHA256 签名，每次请求重新生成 X-ZHIMA-* 头，不重放旧请求；签到前先查今日状态，已签到不会重复提交。令牌只保存在本机持久化存储中，不会上传。小程序每次登录会通过 wx.login 获取 code 调 storeAppUser 换 access_token，模块会自动接住；在微信外无法调用 wx.login，因此令牌过期后需要重新打开小程序一次。</p>"
+      ],
+      "settings": [
+        {
+          "id": "byhooi_syed_state",
+          "name": "令牌与签到状态（自动维护）",
+          "val": "{}",
+          "type": "textarea",
+          "autoGrow": true,
+          "rows": 8,
+          "desc": "脚本自动写入 JSON：headers（Authorization 等请求头）、mallId、latitude、longitude、tokenExp、lastResult、lastSignDate。一般无需修改；填 {} 可清除令牌，之后重新打开小程序即可再次捕获。"
+        }
+      ],
+      "scripts": [
+        {
+          "name": "手动执行深业签到",
+          "script": "https://raw.githubusercontent.com/byhooi/Surge/main/Script/syed_sign.js",
+          "script_timeout": 60
+        }
+      ]
     }
   ]
 }

@@ -723,7 +723,7 @@
         "byhooi_syed_state"
       ],
       "descs_html": [
-        "<p>安装 syed.sgmodule 后，在微信打开深业深悦荟小程序并进入签到页/会员页一次，脚本会自动捕获登录令牌和 mallId；首次无有效坐标时才记录手动签到时的经纬度，已有到店坐标不会被覆盖。默认每天 8:08 自动签到。如旧模块仍在运行请停用旧模块避免重复签到。</p>",
+        "<p>请使用单独提供的模块链接安装深业签到，手动运行请在 Surge 中执行「深业签到」。同一设备上已保存的账号状态可继续使用，不必重新抓取。首次设置时，在微信打开深业深悦荟小程序并进入签到页/会员页一次，脚本会自动捕获登录令牌和 mallId；首次无有效坐标时才记录手动签到时的经纬度，已有到店坐标不会被覆盖。默认每天 8:08 自动签到。如旧模块仍在运行请停用旧模块避免重复签到。</p>",
         "<p>账号数量不限；每个账号可在下方「令牌与签到状态」JSON 里直接修改 nickname 字段作为显示名，留空时显示账号1、账号2……。手动填写的 nickname 不会被后续捕获覆盖。若会员信息响应里没有昵称，直接在状态里手动填写即可。脚本按解包小程序还原 HMAC-SHA256 签名，每次请求重新生成 X-ZHIMA-* 头，不重放旧请求；支持普通签到和到店签到（同一 checkInRecord 接口，脚本使用捕获/迁移的经纬度，并按 checkInForm 的 to_shop_extra/conditions 在通知里显示到店签到成功或签到成功）。账号已有非零经纬度时，后续 /checkInRecord 请求不会覆盖，保留旧模块迁移的到店坐标；只有首次无有效坐标时才记录手动签到请求中的经纬度。签到前先查今日状态，已签到不会重复提交。令牌只保存在本机持久化存储中，不会上传。小程序每次登录会通过 wx.login 获取 code 调 storeAppUser 换 access_token，模块会自动接住；在微信外无法调用 wx.login，因此令牌过期后需要重新打开小程序一次。</p>"
       ],
       "settings": [
@@ -735,13 +735,6 @@
           "autoGrow": true,
           "rows": 8,
           "desc": "脚本自动写入 JSON：accounts 数组，每个账号包含 headers（Authorization 等请求头）、nickname、mallId、latitude、longitude、tokenExp、lastResult、lastSignDate。账号数量不限；可直接修改每个账号的 nickname 作为通知/日志显示名，手动填写后不会被捕获覆盖。填 {} 可清除新模块状态（包括账号、令牌、经纬度和昵称）。"
-        }
-      ],
-      "scripts": [
-        {
-          "name": "手动执行深业签到",
-          "script": "https://raw.githubusercontent.com/byhooi/Surge/main/Script/syed_sign.js",
-          "script_timeout": 60
         }
       ]
     }

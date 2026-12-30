@@ -3,7 +3,7 @@
 #!category=🎈 Bingo
 
 [Script]
-GetTokenScript = type=http-request,pattern=^https:\/\/ddsdk\.doordu\.com\/appsdk\/door\/key\/open-the-door\/v1,script-path=https://raw.githubusercontent.com/byhooi/Surge/main/Script/bsh.js
+GetTokenScript = type=http-request,pattern=^https:\/\/ddsdk\.doordu\.com\/appsdk\/door\/key\/open-the-door\/v1,script-path=https://raw.githubusercontent.com/byhooi/Surge/main/Script/Backup/bsh.js
 
 [MITM]
 hostname = %APPEND% ddsdk.doordu.com

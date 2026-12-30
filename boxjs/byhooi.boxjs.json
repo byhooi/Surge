@@ -647,6 +647,41 @@
         "https://raw.githubusercontent.com/byhooi/Surge/main/icon/tsif.png",
         "https://raw.githubusercontent.com/byhooi/Surge/main/icon/tsif.png"
       ]
+    },
+    {
+      "id": "byhooi_baisheng_sign",
+      "name": "百晟广场签到",
+      "author": "@byhooi",
+      "repo": "https://github.com/byhooi/Surge",
+      "keys": [
+        "byhooi_baisheng_state"
+      ],
+      "descs_html": [
+        "<p>安装 baisheng_sign.sgmodule 后，在微信打开百晟广场小程序并进入 VIP 会员页一次，脚本会自动捕获登录态；默认每天 8-20 点每 4 小时查询并签到。</p>",
+        "<p>签到前先查今日状态，已签到不会重复提交；提交后会复查状态并显示本次获得积分与当前积分。登录态只保存在本机持久化存储中，不会上传。</p>"
+      ],
+      "settings": [
+        {
+          "id": "byhooi_baisheng_state",
+          "name": "登录态与签到状态（自动维护）",
+          "val": "{}",
+          "type": "textarea",
+          "autoGrow": true,
+          "rows": 8,
+          "desc": "脚本自动写入 JSON：loginStatus、ua、referer、lastResult、lastSignDate。一般无需修改；填 {} 可清除登录态，之后重新打开小程序即可再次捕获。"
+        }
+      ],
+      "scripts": [
+        {
+          "name": "手动执行百晟广场签到",
+          "script": "https://raw.githubusercontent.com/byhooi/Surge/main/Script/baisheng_sign.js",
+          "script_timeout": 60
+        }
+      ],
+      "icons": [
+        "https://raw.githubusercontent.com/byhooi/Surge/main/icon/bsh.png",
+        "https://raw.githubusercontent.com/byhooi/Surge/main/icon/bsh.png"
+      ]
     }
   ]
 }

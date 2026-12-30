@@ -619,10 +619,6 @@
           "rows": 8,
           "desc": "脚本自动写入 JSON：loginStatus、ua、referer、lastResult、lastSignDate。一般无需修改；填 {} 可清除登录态，之后重新打开小程序即可再次捕获。"
         }
-      ],
-      "icons": [
-        "https://raw.githubusercontent.com/byhooi/Surge/main/icon/bsh.png",
-        "https://raw.githubusercontent.com/byhooi/Surge/main/icon/bsh.png"
       ]
     },
     {

@@ -5,7 +5,7 @@
  * 注意：checkInForm 是 GET，签名数据按小程序源码为字符串 "get"；checkInRecord 是 POST，签名数据为请求 body 对象。
  */
 const SCRIPT_NAME = "深业签到";
-const SCRIPT_VERSION = "1.1.2";
+const SCRIPT_VERSION = "1.1.3";
 const STATE_KEY = "byhooi_syed_state";
 const ALIAS_KEYS = [
   "byhooi_syed_alias_1",
@@ -37,7 +37,7 @@ const AUTH_ERROR_PATTERN = /10403|登录.*(?:失效|过期)|未登录|请登录|
 const ALREADY_SIGNED_PATTERN = /已签到|已经签到|重复签到|请勿重复|今日已签|already\s*sign/i;
 
 if (typeof $response !== "undefined") {
-  captureLoginResponse();
+  captureResponse();
 } else if (typeof $request !== "undefined") {
   captureRequest();
 } else if (typeof $httpClient !== "undefined" && typeof $persistentStore !== "undefined") {
@@ -89,6 +89,21 @@ function captureRequest() {
   $done({});
 }
 
+function captureResponse() {
+  var url = String(($request && $request.url) || "");
+  if (url.indexOf("rest.sycommercial.com") >= 0 &&
+      /[?&]method=(storeAppUser|updateAppUser)(?:&|$)/.test(url)) {
+    captureLoginResponse();
+    return;
+  }
+  if (url.indexOf("molli2.sycommercial.com") >= 0 &&
+      /\/restful\/mall\/\d+\/member\/\d+(?:\?|$)/.test(url)) {
+    captureMemberResponse();
+    return;
+  }
+  $done({});
+}
+
 function captureLoginResponse() {
   var url = String(($request && $request.url) || "");
   if (url.indexOf("rest.sycommercial.com") < 0 || !/[?&]method=(storeAppUser|updateAppUser)(?:&|$)/.test(url)) {
@@ -116,6 +131,43 @@ function captureLoginResponse() {
     account.mallId = String(requestMall);
   }
   saveToken(account, merged, "登录响应", state, true);
+  $done({});
+}
+
+function captureMemberResponse() {
+  var url = String(($request && $request.url) || "");
+  if (url.indexOf("molli2.sycommercial.com") < 0 ||
+      !/\/restful\/mall\/\d+\/member\/\d+(?:\?|$)/.test(url)) {
+    $done({});
+    return;
+  }
+  var bodyText = String(($response && $response.body) || "");
+  var json = safeParse(bodyText);
+  var data = json && json.data ? json.data : json;
+  if (data && data.member && typeof data.member === "object") data = data.member;
+  var nickname = "";
+  if (data && typeof data === "object") {
+    nickname = data.nickname || data.nick_name || data.real_name || data.name || "";
+  }
+  nickname = String(nickname || "").trim();
+  var incoming = ($request && $request.headers) || {};
+  var auth = normalizeAuth(getHeader(incoming, "Authorization"));
+  if (!auth) {
+    log("会员响应未携带 Authorization，忽略");
+    $done({});
+    return;
+  }
+  var state = readStateRaw();
+  var account = findOrCreateAccount(state, auth, "会员响应");
+  var merged = mergeRequestHeaders(account, incoming);
+  merged.Authorization = auth;
+  var changed = false;
+  if (nickname && account.nickname !== nickname) {
+    account.nickname = nickname;
+    changed = true;
+  }
+  saveToken(account, merged, "会员响应", state, changed);
+  if (changed) log(accountLabel(state, account) + " 已捕获昵称：" + truncate(nickname, 24));
   $done({});
 }
 
@@ -649,6 +701,7 @@ function normalizeAccount(account) {
   if (!auth) return null;
   headers.Authorization = auth;
   account.headers = headers;
+  if (account.nickname == null) account.nickname = "";
   if (!account.accountKey) account.accountKey = accountKeyFromAuth(auth);
   if (!account.mallId) account.mallId = DEFAULT_MALL_ID;
   var lat = account.latitude == null ? NaN : Number(account.latitude);
@@ -670,6 +723,7 @@ function createAccount(headers, source) {
   return {
     accountKey: accountKeyFromAuth(auth),
     headers: headers || { Authorization: auth },
+    nickname: "",
     mallId: DEFAULT_MALL_ID,
     latitude: null,
     longitude: null,
@@ -745,7 +799,10 @@ function accountLabel(state, account) {
   var index = state && state.accounts ? state.accounts.indexOf(account) : -1;
   var fallback = index >= 0 ? "账号" + (index + 1) : "账号";
   var alias = readAlias(index);
-  return alias ? truncate(alias, 24) : fallback;
+  if (alias) return truncate(alias, 24);
+  var nickname = account && account.nickname ? String(account.nickname).trim() : "";
+  if (nickname) return truncate(nickname, 24);
+  return fallback;
 }
 
 function detectCheckinMode(data) {

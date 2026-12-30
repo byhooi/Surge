@@ -199,8 +199,9 @@
         "tuhu_token"
       ],
       "descs_html": [
-        "<h4 align=\"center\">管理 Script/tuhu.js 捕获的 Token</h4>",
-        "<p>脚本会自动写入持久化存储，也可以在此手动更新 Token。</p>"
+        "<h4 align=\"center\">管理途虎养车捕获的 Token</h4>",
+        "<p>脚本会自动写入持久化存储，也可以在此手动更新 Token。</p>",
+        "<p>模块与脚本已移至单独私密 Gist，请使用单独提供的模块链接；BoxJS 仍保留 Token 状态，手动运行请在 Surge 中执行对应模块。</p>"
       ],
       "settings": [
         {

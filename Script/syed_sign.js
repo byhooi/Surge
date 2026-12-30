@@ -5,7 +5,7 @@
  * 注意：checkInForm 是 GET，签名数据按小程序源码为字符串 "get"；checkInRecord 是 POST，签名数据为请求 body 对象。
  */
 const SCRIPT_NAME = "深业签到";
-const SCRIPT_VERSION = "1.1.0";
+const SCRIPT_VERSION = "1.1.1";
 const STATE_KEY = "byhooi_syed_state";
 const ORIGIN = "https://molli2.sycommercial.com";
 const REST_ORIGIN = "https://rest.sycommercial.com";
@@ -67,14 +67,14 @@ function captureRequest() {
       var lat = Number(body.latitude);
       var lng = Number(body.longitude);
       if (isFinite(lat) && isFinite(lng)) {
+        // 已有非零坐标（如旧模块迁移的到店坐标）时保留，不用后续请求覆盖；
+        // 只有账号还没有有效坐标时才从 /checkInRecord 请求里记录。
         var hasCoords = account.latitude != null && account.longitude != null &&
           (Number(account.latitude) !== 0 || Number(account.longitude) !== 0);
-        if (!hasCoords || lat !== 0 || lng !== 0) {
-          if (account.latitude !== lat || account.longitude !== lng) {
-            account.latitude = lat;
-            account.longitude = lng;
-            changed = true;
-          }
+        if (!hasCoords && (lat !== 0 || lng !== 0)) {
+          account.latitude = lat;
+          account.longitude = lng;
+          changed = true;
         }
       }
     }

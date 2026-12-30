@@ -5,7 +5,7 @@
  * 注意：checkInForm 是 GET，签名数据按小程序源码为字符串 "get"；checkInRecord 是 POST，签名数据为请求 body 对象。
  */
 const SCRIPT_NAME = "深业签到";
-const SCRIPT_VERSION = "1.1.4";
+const SCRIPT_VERSION = "1.1.5";
 const STATE_KEY = "byhooi_syed_state";
 const ORIGIN = "https://molli2.sycommercial.com";
 const REST_ORIGIN = "https://rest.sycommercial.com";
@@ -635,59 +635,7 @@ function readStateRaw() {
     var account = normalizeAccount(accounts[i]);
     if (account) normalized.push(account);
   }
-  mergeLegacyAccounts(normalized);
   return { version: SCRIPT_VERSION, accounts: normalized };
-}
-
-function readLegacyRecords() {
-  if (typeof $persistentStore === "undefined" || !$persistentStore) return [];
-  var container = safeParse($persistentStore.read("akino"));
-  if (!container || typeof container !== "object" || !container.record) return [];
-  var raw = container.record.Syed;
-  if (!raw) return [];
-  var records = typeof raw === "string" ? safeParse(raw) : raw;
-  return Array.isArray(records) ? records : [];
-}
-
-function mergeLegacyAccounts(accounts) {
-  var records = readLegacyRecords();
-  for (var i = 0; i < records.length; i++) {
-    var legacy = legacyRecordToAccount(records[i]);
-    if (!legacy) continue;
-    var index = findAccountIndexByAuth(accounts, legacy.headers.Authorization);
-    if (index < 0) index = findAccountIndexByKey(accounts, legacy.accountKey);
-    if (index >= 0) {
-      var existing = accounts[index];
-      if (existing.latitude == null && legacy.latitude != null) existing.latitude = legacy.latitude;
-      if (existing.longitude == null && legacy.longitude != null) existing.longitude = legacy.longitude;
-      if (!existing.mallId && legacy.mallId) existing.mallId = legacy.mallId;
-      if (!existing.tokenExp && legacy.tokenExp) existing.tokenExp = legacy.tokenExp;
-    } else {
-      accounts.push(legacy);
-    }
-  }
-}
-
-function legacyRecordToAccount(record) {
-  if (!record || typeof record !== "object") return null;
-  var headers = mergeRequestHeaders(null, record.headers || {});
-  var auth = normalizeAuth(getHeader(headers, "Authorization"));
-  if (!auth) return null;
-  headers.Authorization = auth;
-  var account = createAccount(headers, "旧模块记录");
-  var url = String(record.url || "");
-  var mallMatch = url.match(/\/restful\/mall\/(\d+)\//);
-  if (mallMatch) account.mallId = mallMatch[1];
-  var body = typeof record.body === "string" ? safeParse(record.body) : record.body;
-  if (body && typeof body === "object") {
-    var lat = Number(body.latitude);
-    var lng = Number(body.longitude);
-    if (isFinite(lat) && isFinite(lng)) {
-      account.latitude = lat;
-      account.longitude = lng;
-    }
-  }
-  return account;
 }
 
 function normalizeAccount(account) {

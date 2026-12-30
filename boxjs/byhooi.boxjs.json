@@ -682,6 +682,37 @@
         "https://raw.githubusercontent.com/byhooi/Surge/main/icon/bsh.png",
         "https://raw.githubusercontent.com/byhooi/Surge/main/icon/bsh.png"
       ]
+    },
+    {
+      "id": "byhooi_mixpark_sign",
+      "name": "钧濠商场签到",
+      "author": "@byhooi",
+      "repo": "https://github.com/byhooi/Surge",
+      "keys": [
+        "byhooi_mixpark_state"
+      ],
+      "descs_html": [
+        "<p>安装 mixpark.sgmodule 后，在微信打开钧濠商场小程序并进入签到页/会员页一次，脚本会自动捕获登录令牌与商场上下文请求头；默认每天 8:02 自动签到。</p>",
+        "<p>签到前先查本月签到记录，当天已签到不会重复提交；签到成功后显示连续签到天数。令牌只保存在本机持久化存储中，不会上传。小程序每次打开会重新登录并下发新 accessToken，模块会自动接住；在微信外无法调用 wx.login，因此令牌过期后需要重新打开小程序一次。</p>"
+      ],
+      "settings": [
+        {
+          "id": "byhooi_mixpark_state",
+          "name": "令牌与签到状态（自动维护）",
+          "val": "{}",
+          "type": "textarea",
+          "autoGrow": true,
+          "rows": 8,
+          "desc": "脚本自动写入 JSON：headers（Authorization 与 X-Currently-* 请求头）、tokenExp、lastResult、lastSignDate。一般无需修改；填 {} 可清除令牌，之后重新打开小程序即可再次捕获。"
+        }
+      ],
+      "scripts": [
+        {
+          "name": "手动执行钧濠商场签到",
+          "script": "https://raw.githubusercontent.com/byhooi/Surge/main/Script/mixpark_sign.js",
+          "script_timeout": 60
+        }
+      ]
     }
   ]
 }

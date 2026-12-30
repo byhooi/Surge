@@ -1,13 +1,16 @@
-#!name=❀ 钧濠商场签到
-#!category=Record module
-#!desc=钧濠商场自动签到
-#!arguments=scriptName:钧濠商场签到,ckName:mixpark,cron:11 8 * * *,hostname:wox2019.woxshare.com,regx:^https:\/\/wox2019\.woxshare\.com\/clientApi\/signInRecordAdd,path:"",bodyRegx:"",isGetCookie:1, accountIndex:0
-#!arguments-desc= ☆　　╱╲*╱╲　☆\n ╱╳+▲╱　　╲　☆\n╱╱ ◢◣+　　╳╲ \n╱ +◢█◣　／　　╲☆\n☆　◢██◣   Sakura \n _▂▂█▂▂   樱花交流会·2.0.0 \n若是对你有所帮助～不妨点个star🌟!:|\n\n[参数设置]\n ├ scriptName: 脚本名称，默认由捷径生成\n ├ ckName: 变量名称，默认由捷径生成\n ├ cron: 定时运行，默认30 0 * * *\n ├ hostname: mitm域名，默认由捷径生成\n ├ regx: 匹配正则，默认由捷径生成\n ├ isGetCookie:获取ck开关，0关闭，1打开\n ├ accountIndex: 账号数组下标，默认为0\n ├ bodyRegx: 正则匹配body，默认留空\n └ path: 通知result的子路径，为空则返回全部 \n\n[脚本说明]\n├作者: @Sliverkiss\n├频道: @sliverkiss_blog\n└致谢: @mieqq、@xream、@id77
+#!name=钧濠商场签到
+#!desc=在微信打开一次「钧濠商场」小程序（签到页/会员页）即可抓到登录令牌，之后每日定时查询签到记录并签到。令牌失效会通知重新打开小程序。
+#!arguments=定时签到:2 8 * * *,禁用抓取:钧濠获取凭证,禁用MITM:hostname
+#!arguments-desc=定时签到：Cron 表达式，默认每天 8:02 跑一次（设备时区）。签到前先查本月签到记录，当天已签到会自动跳过，不会重复提交；签到成功后显示连续签到天数。\n\n禁用抓取：输入 # 可停用令牌捕获与捕获通知。\n\n禁用MITM：输入 # 可停用 MITM 主机名。\n\n说明：按 2026-12-30 解包 wx9ed9bc959f8ddba8 还原。小程序每次打开会 wx.login 获取 code，再 POST /for-c/api/auth/sign-in 换新 accessToken；模块会从登录响应和任意 /for-c/* 请求头自动接住 Authorization 与 X-Currently-* 商场上下文头。Surge 无法在微信外调用 wx.login，因此令牌过期后需要重新打开小程序一次。请先在小程序进入签到页/会员页，再信任证书并启用模块。
+#!category=🎈 Bingo
+#!system=ios
 
 [Script]
-{{{scriptName}}}_获取cookie = type=http-request,pattern={{{regx}}},script-path=https://raw.githubusercontent.com/Sliverkiss/surge_auto_sign/refs/heads/main/akino.js,requires-body=1,max-size=0,argument="scriptName={{{scriptName}}}&ckName={{{ckName}}}&path={{{path}}}&isGetCookie={{{isGetCookie}}}&accountIndex={{{accountIndex}}}&bodyRegx={{{bodyRegx}}}"
+钧濠商场签到 = type=cron,cronexp="{{{定时签到}}}",wake-system=1,timeout=60,script-path=https://raw.githubusercontent.com/byhooi/Surge/main/Script/mixpark_sign.js,script-update-interval=0
 
-{{{scriptName}}} = type=cron,cronexp="{{{cron}}}",script-path=https://raw.githubusercontent.com/Sliverkiss/surge_auto_sign/refs/heads/main/akino.js,script-update-interval=0,timeout=3600,wake-system=1,engine=jsc,argument="scriptName={{{scriptName}}}&ckName={{{ckName}}}&path={{{path}}}&isGetCookie={{{isGetCookie}}}&accountIndex={{{accountIndex}}}&bodyRegx={{{bodyRegx}}}"
+{{{禁用抓取}}} = type=http-request,pattern=^https:\/\/www\.digitalflag\.cn\/gateway\/for-c\/,requires-body=0,max-size=0,binary-body-mode=0,timeout=30,script-path=https://raw.githubusercontent.com/byhooi/Surge/main/Script/mixpark_sign.js,script-update-interval=0
+
+{{{禁用抓取}}}登录 = type=http-response,pattern=^https:\/\/www\.digitalflag\.cn\/gateway\/for-c\/api\/auth\/sign-in,requires-body=1,max-size=0,binary-body-mode=0,timeout=30,script-path=https://raw.githubusercontent.com/byhooi/Surge/main/Script/mixpark_sign.js,script-update-interval=0
 
 [MITM]
-hostname = %APPEND% {{{hostname}}}
+{{{禁用MITM}}} = %APPEND% www.digitalflag.cn

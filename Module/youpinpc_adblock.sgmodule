@@ -1,0 +1,14 @@
+#!name=youpinpc 去广告
+#!desc=拦截优品平充小程序（youpinpc.com）开屏/活动弹窗接口、第三方广告插件域名及微信原生插屏视频广告素材
+#!category=去广告
+
+[Rule]
+# 优品平充小程序开屏/活动弹窗接口
+URL-REGEX,^https:\/\/xcx\.youpinpc\.com\/api\/activity\/czopen$,REJECT
+# 优品平充小程序第三方广告插件 (wxpluginad -> adunit)
+DOMAIN,mad.dk.cn,REJECT
+# 微信小程序原生插屏/视频广告素材（仅匹配 /ads_svp_video__ 路径）
+URL-REGEX,^https:\/\/wx(?:smw|img)\.wxs\.qq\.com\/.*\/ads_svp_video__,REJECT
+
+[MITM]
+hostname = %APPEND% xcx.youpinpc.com, wxsmw.wxs.qq.com, wximg.wxs.qq.com

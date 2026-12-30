@@ -1,5 +1,5 @@
 const SCRIPT_NAME = "百晟广场签到";
-const SCRIPT_VERSION = "1.0.0";
+const SCRIPT_VERSION = "1.0.1";
 const STATE_KEY = "byhooi_baisheng_state";
 
 // 抓包结论（2026-12-30 百晟广场小程序 HAR，appId=wxac50eb398f7cb973）：
@@ -11,8 +11,10 @@ const STATE_KEY = "byhooi_baisheng_state";
 //    做 MD5 后转大写。stamp 为 32 位随机字母数字，timeStamp 为秒级时间戳。
 // 5. /mini/sign/info 的 data.isSign：0=未签到，1=已签到；data.score 为当前积分。
 //    /mini/sign/sign 成功时 code=200、data=[]。
-// 6. loginStatus 是登录态，会过期；模块从任意 /mini/* 请求的 query 中自动抓取，
-//    失效时在微信重新打开小程序即可更新。
+// 6. loginStatus 是服务端登录态，不是 JWT，没有本地可解析的过期时间。小程序只在
+//    wx.login 拿到 code 后调用 /mini/mini/getSessionKeyAndOpenid 换取新的 loginStatus；
+//    模块无法在微信外调用 wx.login，但会从该接口响应和任意 /mini/* 请求 query 中
+//    自动接住新 loginStatus，所以用户重新打开小程序后无需手动改配置。
 const ORIGIN = "https://mini-jlbaisheng.cs26.com";
 const API_INFO = "/mini/sign/info";
 const API_SIGN = "/mini/sign/sign";
@@ -31,7 +33,7 @@ const ALREADY_SIGNED_PATTERN = /已签到|已经签到|重复签到|请勿重复
 
 // Surge 的 http-response 脚本里 $request 同样存在，必须先判 $response。
 if (typeof $response !== "undefined") {
-  $done({});
+  captureLoginResponse();
 } else if (typeof $request !== "undefined") {
   captureRequest();
 } else if (typeof $httpClient !== "undefined" && typeof $persistentStore !== "undefined") {
@@ -43,45 +45,59 @@ if (typeof $response !== "undefined") {
 function captureRequest() {
   const url = String($request.url || "");
   const loginStatus = extractQueryParam(url, "loginStatus");
-  if (!loginStatus) {
-    $done({});
-    return;
+  if (loginStatus) {
+    const headers = $request.headers || {};
+    const ua = getHeader(headers, "User-Agent") || DEFAULT_UA;
+    const referer = getHeader(headers, "Referer") || DEFAULT_REFERER;
+    saveLoginStatus(loginStatus, ua, referer, "请求");
   }
+  $done({});
+}
 
-  const headers = $request.headers || {};
-  const ua = getHeader(headers, "User-Agent") || DEFAULT_UA;
-  const referer = getHeader(headers, "Referer") || DEFAULT_REFERER;
+function captureLoginResponse() {
+  const body = $response && $response.body;
+  const json = safeParse(typeof body === "string" ? body : body == null ? "" : String(body));
+  const loginStatus =
+    json && Number(json.code) === 200 && json.data && typeof json.data.loginStatus === "string"
+      ? json.data.loginStatus
+      : "";
+  if (loginStatus) {
+    saveLoginStatus(loginStatus, "", "", "续期响应");
+  }
+  $done({});
+}
+
+function saveLoginStatus(loginStatus, ua, referer, source) {
   const previous = readStateRaw() || {};
+  const nextUa = ua || previous.ua || DEFAULT_UA;
+  const nextReferer = referer || previous.referer || DEFAULT_REFERER;
   const same =
     previous.loginStatus === loginStatus &&
-    previous.ua === ua &&
-    previous.referer === referer;
+    previous.ua === nextUa &&
+    previous.referer === nextReferer;
 
-  if (same) {
-    $done({});
-    return;
-  }
+  if (same) return;
 
   const next = Object.assign({}, previous, {
     loginStatus,
-    ua,
-    referer,
+    ua: nextUa,
+    referer: nextReferer,
     capturedAt: new Date().toISOString(),
     version: SCRIPT_VERSION,
   });
 
   if (previous.loginStatus && previous.loginStatus !== loginStatus) {
     next.loginStatusChangedAt = new Date().toISOString();
+    next.loginStatusChangedCount = (Number(previous.loginStatusChangedCount) || 0) + 1;
   }
 
   if (!writeState(next)) {
     log("写入登录态失败");
-    $done({});
     return;
   }
 
   const first = !previous.loginStatus;
-  log(`已${first ? "获取" : "更新"} loginStatus`);
+  log(`已${first ? "获取" : "更新"} loginStatus（${source}）`);
 
   const cooled = Date.now() - (Number(previous.notifiedAt) || 0) > 10 * 60 * 1000;
   if (first || cooled) {
@@ -92,7 +108,6 @@ function captureRequest() {
       first ? "定时签到可正常执行，之后每天自动签。" : "已接住小程序的新登录态。"
     );
   }
-  $done({});
 }
 
 /* ------------------------------ 定时签到 ------------------------------ */

@@ -5,7 +5,7 @@
  * 注意：checkInForm 是 GET，签名数据按小程序源码为字符串 "get"；checkInRecord 是 POST，签名数据为请求 body 对象。
  */
 const SCRIPT_NAME = "深业签到";
-const SCRIPT_VERSION = "1.0.0";
+const SCRIPT_VERSION = "1.1.0";
 const STATE_KEY = "byhooi_syed_state";
 const ORIGIN = "https://molli2.sycommercial.com";
 const REST_ORIGIN = "https://rest.sycommercial.com";
@@ -46,11 +46,18 @@ function captureRequest() {
   var state = readStateRaw();
   var url = String(($request && $request.url) || "");
   var incoming = ($request && $request.headers) || {};
-  var headers = mergeRequestHeaders(state, incoming);
+  var auth = normalizeAuth(getHeader(incoming, "Authorization"));
+  if (!auth) {
+    log("请求未携带 Authorization，忽略");
+    $done({});
+    return;
+  }
+  var account = findOrCreateAccount(state, auth, "请求");
+  var merged = mergeRequestHeaders(account, incoming);
   var changed = false;
   var mallMatch = url.match(/\/restful\/mall\/(\d+)\//);
-  if (mallMatch && state.mallId !== mallMatch[1]) {
-    state.mallId = mallMatch[1];
+  if (mallMatch && account.mallId !== mallMatch[1]) {
+    account.mallId = mallMatch[1];
     changed = true;
   }
   if (url.indexOf("/checkInRecord") >= 0 && $request && $request.body) {
@@ -60,25 +67,21 @@ function captureRequest() {
       var lat = Number(body.latitude);
       var lng = Number(body.longitude);
       if (isFinite(lat) && isFinite(lng)) {
-        if (state.latitude !== lat || state.longitude !== lng) {
-          state.latitude = lat;
-          state.longitude = lng;
-          changed = true;
+        var hasCoords = account.latitude != null && account.longitude != null &&
+          (Number(account.latitude) !== 0 || Number(account.longitude) !== 0);
+        if (!hasCoords || lat !== 0 || lng !== 0) {
+          if (account.latitude !== lat || account.longitude !== lng) {
+            account.latitude = lat;
+            account.longitude = lng;
+            changed = true;
+          }
         }
       }
     }
   }
-  var auth = normalizeAuth(getHeader(headers, "Authorization"));
-  if (auth) {
-    saveToken(headers, "请求", state, changed);
-  } else {
-    state.headers = headers;
-    state.version = SCRIPT_VERSION;
-    if (changed || JSON.stringify(headers) !== JSON.stringify((readStateRaw() || {}).headers || {})) {
-      writeState(state);
-    }
-  }
-  log("已捕获请求上下文" + (state.mallId ? "（mallId=" + state.mallId + "）" : ""));
+  saveToken(account, merged, "请求", state, changed);
+  log(accountLabel(state, account) + " 已捕获请求上下文" +
+    (account.mallId ? "（mallId=" + account.mallId + "）" : ""));
   $done({});
 }
 
@@ -97,16 +100,23 @@ function captureLoginResponse() {
     $done({});
     return;
   }
+  var auth = normalizeAuth(token);
   var state = readStateRaw();
+  var account = findOrCreateAccount(state, auth, "登录响应");
   var incoming = ($request && $request.headers) || {};
-  var headers = mergeRequestHeaders(state, incoming);
-  headers.Authorization = normalizeAuth(token);
-  saveToken(headers, "登录响应", state, true);
+  var merged = mergeRequestHeaders(account, incoming);
+  merged.Authorization = auth;
+  var requestBody = $request && $request.body ? safeParse($request.body) : null;
+  var requestMall = requestBody && requestBody.params && requestBody.params.mall_id;
+  if (requestMall && (!account.mallId || account.mallId === DEFAULT_MALL_ID)) {
+    account.mallId = String(requestMall);
+  }
+  saveToken(account, merged, "登录响应", state, true);
   $done({});
 }
 
-function mergeRequestHeaders(state, incomingHeaders) {
-  var base = state && state.headers && typeof state.headers === "object" ? state.headers : {};
+function mergeRequestHeaders(account, incomingHeaders) {
+  var base = account && account.headers && typeof account.headers === "object" ? account.headers : {};
   var merged = {};
   for (var k in base) {
     if (Object.prototype.hasOwnProperty.call(base, k)) merged[k] = base[k];
@@ -122,85 +132,119 @@ function mergeRequestHeaders(state, incomingHeaders) {
   return merged;
 }
 
-function saveToken(headers, source, state, forceWrite) {
-  state = state || readStateRaw();
+function saveToken(account, headers, source, state, forceWrite) {
+  if (!account) return false;
   var auth = normalizeAuth(getHeader(headers, "Authorization"));
   if (!auth) return false;
-  var oldHeaders = state.headers && typeof state.headers === "object" ? state.headers : {};
+  headers.Authorization = auth;
+  var oldHeaders = account.headers && typeof account.headers === "object" ? account.headers : {};
   var oldAuth = normalizeAuth(getHeader(oldHeaders, "Authorization"));
-  var changed = auth !== oldAuth || JSON.stringify(headers) !== JSON.stringify(oldHeaders);
-  if (!changed && !forceWrite) return false;
+  var tokenChanged = auth !== oldAuth;
+  var headersChanged = JSON.stringify(headers) !== JSON.stringify(oldHeaders);
+  if (!tokenChanged && !headersChanged && !forceWrite) return false;
   var now = Date.now();
   var token = auth.replace(/^Bearer\s+/i, "");
   var payload = decodeJwtPayload(token);
   var exp = payload && Number(payload.exp) ? Number(payload.exp) : null;
-  state.headers = headers;
-  state.tokenExp = exp;
-  state.capturedAt = new Date(now).toISOString();
-  state.tokenSource = source;
-  state.version = SCRIPT_VERSION;
-  var tokenChanged = auth !== oldAuth;
+  account.headers = headers;
+  if (tokenChanged || !account.tokenExp) account.tokenExp = exp;
   if (tokenChanged) {
-    state.tokenChangedAt = new Date(now).toISOString();
-    state.tokenChangedCount = (Number(state.tokenChangedCount) || 0) + 1;
+    account.capturedAt = new Date(now).toISOString();
+    account.tokenSource = source;
+    account.tokenChangedAt = new Date(now).toISOString();
+    account.tokenChangedCount = (Number(account.tokenChangedCount) || 0) + 1;
+    account.accountKey = accountKeyFromAuth(auth);
   }
-  var lastNotify = Number(state.tokenNotifyAt) || 0;
+  account.version = SCRIPT_VERSION;
+  var lastNotify = Number(account.tokenNotifyAt) || 0;
   if (tokenChanged && (!lastNotify || now - lastNotify > 10 * 60 * 1000)) {
-    state.tokenNotifyAt = now;
-    notify("已获取令牌", "已从" + source + "捕获登录令牌" + (exp ? "，有效期至 " + formatTime(exp) : "") + "。");
+    account.tokenNotifyAt = now;
+    notify(accountLabel(state, account) + " · 已获取令牌",
+      "已从" + source + "捕获登录令牌" + (exp ? "，有效期至 " + formatTime(exp) : "") + "。");
   }
   writeState(state);
-  log("已获取登录令牌（" + source + "）" + (exp ? "，有效期至 " + formatTime(exp) : ""));
+  if (tokenChanged) {
+    log(accountLabel(state, account) + " 已获取登录令牌（" + source + "）" +
+      (exp ? "，有效期至 " + formatTime(exp) : ""));
+  }
   return true;
 }
 
 function runCheckin() {
-  var state = readState();
-  if (!state) {
-    finish("缺少令牌", { lastCheck: null }, "缺少令牌", "请打开「深业深悦荟」小程序并进入签到页/会员页一次，自动抓取令牌后再运行。");
-    return;
-  }
-  var today = todayInChina();
-  if (state.lastSignDate === today && state.lastCheck === true) {
-    log("今日已签到，跳过");
+  var state = readStateRaw();
+  if (!state.accounts.length) {
+    notify("缺少令牌", "请打开「深业深悦荟」小程序并进入签到页/会员页一次，自动抓取令牌后再运行。");
     $done({});
     return;
   }
-  if (state.tokenExp && Number(state.tokenExp) <= Math.floor(Date.now() / 1000)) {
-    finish("令牌已过期", { lastCheck: null }, "令牌已过期", "请打开「深业深悦荟」小程序重新进入，模块会自动捕获新令牌。");
+  var today = todayInChina();
+  var index = 0;
+  function next() {
+    if (index >= state.accounts.length) {
+      $done({});
+      return;
+    }
+    var account = state.accounts[index];
+    index++;
+    processAccount(state, account, today, next);
+  }
+  next();
+}
+
+function processAccount(state, account, today, done) {
+  var label = accountLabel(state, account);
+  var auth = normalizeAuth(getHeader(account.headers, "Authorization"));
+  if (!auth) {
+    finish(state, account, "缺少令牌", { lastCheck: null }, "缺少令牌",
+      "请打开「深业深悦荟」小程序并进入签到页/会员页一次，自动抓取令牌后再运行。", today);
+    done();
     return;
   }
-  var mallId = state.mallId || DEFAULT_MALL_ID;
-  checkForm(state, mallId, today, function(result) {
+  if (account.lastSignDate === today && account.lastCheck === true) {
+    log(label + " 今日已签到，跳过");
+    done();
+    return;
+  }
+  if (account.tokenExp && Number(account.tokenExp) <= Math.floor(Date.now() / 1000)) {
+    finish(state, account, "令牌已过期", { lastCheck: null }, "令牌已过期",
+      "请打开「深业深悦荟」小程序重新进入，模块会自动捕获新令牌。", today);
+    done();
+    return;
+  }
+  var mallId = account.mallId || DEFAULT_MALL_ID;
+  checkForm(account, mallId, today, function(result) {
     if (result.auth) {
-      handleAuthFailure(result.message);
+      handleAuthFailure(state, account, result.message, today);
+      done();
       return;
     }
     if (result.ok && result.signed) {
-      finish("今日已签到", {
+      finish(state, account, "今日已签到", {
         lastCheck: true,
         lastSignDate: today,
-        lastStats: result.stats || state.lastStats || null
-      }, "今日已签到", "今日已完成签到，无需重复操作。");
+        lastStats: result.stats || account.lastStats || null,
+        lastMode: result.mode || account.lastMode || ""
+      }, "今日已签到", "今日已完成签到，无需重复操作。", today);
+      done();
       return;
     }
-    if (!result.ok) log("查询签到状态失败，改为直接尝试签到：" + result.message);
-    doCheckin(state, mallId, today);
+    if (!result.ok) log(label + " 查询签到状态失败，改为直接尝试签到：" + result.message);
+    doCheckin(state, account, mallId, today, result.mode || "", done);
   });
 }
 
-function checkForm(state, mallId, today, callback) {
+function checkForm(account, mallId, today, callback) {
   var path = "restful/mall/" + mallId + "/checkInForm?with_records=1";
   var url = ORIGIN + "/" + path;
-  var headers = buildSignedHeaders(state, "GET", path, JSON.stringify("get"), false);
+  var headers = buildSignedHeaders(account, "GET", path, JSON.stringify("get"), false);
   sendRequest("GET", url, headers, null, 20, function(result) {
     var parsed = parseApiResult(result);
     if (parsed.auth) {
-      callback({ ok: false, auth: true, signed: false, stats: null, message: parsed.message });
+      callback({ ok: false, auth: true, signed: false, stats: null, mode: "", message: parsed.message });
       return;
     }
     if (!parsed.ok) {
-      callback({ ok: false, auth: false, signed: false, stats: null, message: parsed.message });
+      callback({ ok: false, auth: false, signed: false, stats: null, mode: "", message: parsed.message });
       return;
     }
     var data = parsed.json && parsed.json.data ? parsed.json.data : {};
@@ -227,43 +271,51 @@ function checkForm(state, mallId, today, callback) {
       continuous: data.stat && data.stat.continuous_count != null ? Number(data.stat.continuous_count) : null,
       pointTotal: todayItem && todayItem.point_total != null ? Number(todayItem.point_total) : null
     };
-    callback({ ok: true, auth: false, signed: signed, stats: stats, message: "" });
+    callback({ ok: true, auth: false, signed: signed, stats: stats, mode: detectCheckinMode(data), message: "" });
   });
 }
 
-function doCheckin(state, mallId, today) {
-  var lat = Number(state.latitude);
-  var lng = Number(state.longitude);
+function doCheckin(state, account, mallId, today, mode, done) {
+  var lat = account.latitude == null ? NaN : Number(account.latitude);
+  var lng = account.longitude == null ? NaN : Number(account.longitude);
   if (!isFinite(lat)) lat = 0;
   if (!isFinite(lng)) lng = 0;
   var rawBody = JSON.stringify({ latitude: lat, longitude: lng });
   var path = "restful/mall/" + mallId + "/checkInRecord";
   var url = ORIGIN + "/" + path;
-  var headers = buildSignedHeaders(state, "POST", path, rawBody, true);
+  var headers = buildSignedHeaders(account, "POST", path, rawBody, true);
   sendRequest("POST", url, headers, rawBody, 20, function(result) {
     var parsed = parseApiResult(result);
     if (parsed.auth) {
-      handleAuthFailure(parsed.message);
+      handleAuthFailure(state, account, parsed.message, today);
+      done();
       return;
     }
     if (!parsed.ok) {
       if (ALREADY_SIGNED_PATTERN.test(parsed.message)) {
-        finish("签到接口提示已签到：" + parsed.message, {
+        finish(state, account, "签到接口提示已签到：" + parsed.message, {
           lastCheck: true,
-          lastSignDate: today
-        }, "今日已签到", parsed.message);
+          lastSignDate: today,
+          lastMode: mode || account.lastMode || ""
+        }, "今日已签到", parsed.message, today);
       } else {
-        finish("签到失败：" + parsed.message, { lastCheck: null }, "签到失败", parsed.message);
+        finish(state, account, "签到失败：" + parsed.message, { lastCheck: null }, "签到失败", parsed.message, today);
       }
+      done();
       return;
     }
     if (ALREADY_SIGNED_PATTERN.test(parsed.message)) {
-      finish("今日已签到", { lastCheck: true, lastSignDate: today }, "今日已签到", parsed.message);
+      finish(state, account, "今日已签到", {
+        lastCheck: true,
+        lastSignDate: today,
+        lastMode: mode || account.lastMode || ""
+      }, "今日已签到", parsed.message, today);
+      done();
       return;
     }
     var data = parsed.json && parsed.json.data ? parsed.json.data : {};
     var pointTotal = data.point_total != null ? Number(data.point_total) : null;
-    checkForm(state, mallId, today, function(formResult) {
+    checkForm(account, mallId, today, function(formResult) {
       var continuous = null;
       if (formResult.ok && formResult.stats && formResult.stats.continuous != null) {
         continuous = formResult.stats.continuous;
@@ -271,49 +323,68 @@ function doCheckin(state, mallId, today) {
       if (pointTotal == null && formResult.ok && formResult.stats && formResult.stats.pointTotal != null) {
         pointTotal = formResult.stats.pointTotal;
       }
-      var parts = ["签到成功"];
+      var effectiveMode = mode || (formResult.ok ? formResult.mode : "") || account.lastMode || "";
+      var prefix = effectiveMode === "daodian" ? "到店签到成功" : "签到成功";
+      var parts = [prefix];
       if (pointTotal != null) parts.push("当前积分 " + pointTotal);
       if (continuous != null) parts.push("已连续签到 " + continuous + " 天");
       var bodyText = parts.join("，") + "。";
-      finish(bodyText, {
+      finish(state, account, bodyText, {
         lastCheck: true,
         lastSignDate: today,
-        lastStats: formResult.ok ? formResult.stats : null
-      }, "签到成功", bodyText);
+        lastStats: formResult.ok ? formResult.stats : null,
+        lastMode: effectiveMode
+      }, prefix, bodyText, today);
+      done();
     });
   });
 }
 
-function handleAuthFailure(message) {
-  finish("令牌已失效：" + message, { lastCheck: null }, "令牌已失效", "请打开「深业深悦荟」小程序重新进入，模块会自动捕获新令牌。");
+function handleAuthFailure(state, account, message, today) {
+  finish(state, account, "令牌已失效：" + message, { lastCheck: null }, "令牌已失效",
+    "请打开「深业深悦荟」小程序重新进入，模块会自动捕获新令牌。", today);
 }
 
-function finish(logMessage, patch, title, body) {
-  log(String(logMessage).replace(/\n/g, " / "));
-  var previous = readStateRaw();
-  var today = todayInChina();
-  var sameResult = previous.lastResult === logMessage && previous.lastNotifyDate === today;
-  var next = {};
-  for (var k in previous) {
-    if (Object.prototype.hasOwnProperty.call(previous, k)) next[k] = previous[k];
-  }
+function finish(state, account, logMessage, patch, title, body, today) {
+  state = state || readStateRaw();
+  account = account || null;
+  today = today || todayInChina();
+  var label = account ? accountLabel(state, account) : "";
+  var previousResult = account ? account.lastResult : state.lastResult;
+  var previousNotifyDate = account ? account.lastNotifyDate : state.lastNotifyDate;
+  var sameResult = previousResult === logMessage && previousNotifyDate === today;
+  log((label ? label + " " : "") + String(logMessage).replace(/\n/g, " / "));
   patch = patch || {};
-  for (var p in patch) {
-    if (Object.prototype.hasOwnProperty.call(patch, p)) next[p] = patch[p];
+  if (account) {
+    for (var p in patch) {
+      if (Object.prototype.hasOwnProperty.call(patch, p)) account[p] = patch[p];
+    }
+    account.lastResult = logMessage;
+    account.lastRunAt = new Date().toISOString();
+    if (!sameResult) {
+      account.lastNotifyDate = today;
+      account.notifiedAt = new Date().toISOString();
+    }
+  } else {
+    for (var q in patch) {
+      if (Object.prototype.hasOwnProperty.call(patch, q)) state[q] = patch[q];
+    }
+    state.lastResult = logMessage;
+    state.lastRunAt = new Date().toISOString();
+    if (!sameResult) {
+      state.lastNotifyDate = today;
+      state.notifiedAt = new Date().toISOString();
+    }
   }
-  next.lastResult = logMessage;
-  next.lastRunAt = new Date().toISOString();
+  writeState(state);
   if (!sameResult) {
-    next.lastNotifyDate = today;
-    next.notifiedAt = new Date().toISOString();
+    var subtitle = (label ? label + " · " : "") + (title || SCRIPT_NAME);
+    notify(subtitle, body || logMessage);
   }
-  writeState(next);
-  if (!sameResult) notify(title || SCRIPT_NAME, body || logMessage);
-  if (typeof $done === "function") $done({});
 }
 
-function buildSignedHeaders(state, method, urlPath, rawJson, isPost) {
-  var saved = state && state.headers ? state.headers : {};
+function buildSignedHeaders(account, method, urlPath, rawJson, isPost) {
+  var saved = account && account.headers ? account.headers : {};
   var authHeader = normalizeAuth(getHeader(saved, "Authorization"));
   var token = authHeader.replace(/^Bearer\s+/i, "");
   var key = token || SIGN_FALLBACK_KEY;
@@ -496,23 +567,199 @@ function todayInChina() {
 }
 
 function readStateRaw() {
-  if (typeof $persistentStore === "undefined" || !$persistentStore) return {};
-  var state = safeParse($persistentStore.read(STATE_KEY));
-  return state && typeof state === "object" ? state : {};
+  var raw = {};
+  if (typeof $persistentStore !== "undefined" && $persistentStore) {
+    var parsed = safeParse($persistentStore.read(STATE_KEY));
+    if (parsed && typeof parsed === "object") raw = parsed;
+  }
+  var accounts = [];
+  if (Array.isArray(raw.accounts)) {
+    accounts = raw.accounts;
+  } else if (raw.headers && typeof raw.headers === "object") {
+    accounts = [raw];
+  }
+  var normalized = [];
+  for (var i = 0; i < accounts.length; i++) {
+    var account = normalizeAccount(accounts[i]);
+    if (account) normalized.push(account);
+  }
+  mergeLegacyAccounts(normalized);
+  return { version: SCRIPT_VERSION, accounts: normalized };
 }
 
-function readState() {
-  var state = readStateRaw();
-  if (!state || typeof state !== "object") return null;
-  var headers = state.headers && typeof state.headers === "object" ? state.headers : {};
-  if (!normalizeAuth(getHeader(headers, "Authorization"))) return null;
-  return state;
+function readLegacyRecords() {
+  if (typeof $persistentStore === "undefined" || !$persistentStore) return [];
+  var container = safeParse($persistentStore.read("akino"));
+  if (!container || typeof container !== "object" || !container.record) return [];
+  var raw = container.record.Syed;
+  if (!raw) return [];
+  var records = typeof raw === "string" ? safeParse(raw) : raw;
+  return Array.isArray(records) ? records : [];
+}
+
+function mergeLegacyAccounts(accounts) {
+  var records = readLegacyRecords();
+  for (var i = 0; i < records.length; i++) {
+    var legacy = legacyRecordToAccount(records[i]);
+    if (!legacy) continue;
+    var index = findAccountIndexByAuth(accounts, legacy.headers.Authorization);
+    if (index < 0) index = findAccountIndexByKey(accounts, legacy.accountKey);
+    if (index >= 0) {
+      var existing = accounts[index];
+      if (existing.latitude == null && legacy.latitude != null) existing.latitude = legacy.latitude;
+      if (existing.longitude == null && legacy.longitude != null) existing.longitude = legacy.longitude;
+      if (!existing.mallId && legacy.mallId) existing.mallId = legacy.mallId;
+      if (!existing.tokenExp && legacy.tokenExp) existing.tokenExp = legacy.tokenExp;
+    } else {
+      accounts.push(legacy);
+    }
+  }
+}
+
+function legacyRecordToAccount(record) {
+  if (!record || typeof record !== "object") return null;
+  var headers = mergeRequestHeaders(null, record.headers || {});
+  var auth = normalizeAuth(getHeader(headers, "Authorization"));
+  if (!auth) return null;
+  headers.Authorization = auth;
+  var account = createAccount(headers, "旧模块记录");
+  var url = String(record.url || "");
+  var mallMatch = url.match(/\/restful\/mall\/(\d+)\//);
+  if (mallMatch) account.mallId = mallMatch[1];
+  var body = typeof record.body === "string" ? safeParse(record.body) : record.body;
+  if (body && typeof body === "object") {
+    var lat = Number(body.latitude);
+    var lng = Number(body.longitude);
+    if (isFinite(lat) && isFinite(lng)) {
+      account.latitude = lat;
+      account.longitude = lng;
+    }
+  }
+  return account;
+}
+
+function normalizeAccount(account) {
+  if (!account || typeof account !== "object") return null;
+  var headers = account.headers && typeof account.headers === "object" ? account.headers : {};
+  var auth = normalizeAuth(getHeader(headers, "Authorization"));
+  if (!auth) return null;
+  headers.Authorization = auth;
+  account.headers = headers;
+  if (!account.accountKey) account.accountKey = accountKeyFromAuth(auth);
+  if (!account.mallId) account.mallId = DEFAULT_MALL_ID;
+  var lat = account.latitude == null ? NaN : Number(account.latitude);
+  var lng = account.longitude == null ? NaN : Number(account.longitude);
+  account.latitude = isFinite(lat) ? lat : null;
+  account.longitude = isFinite(lng) ? lng : null;
+  if (!account.tokenExp) {
+    var payload = decodeJwtPayload(auth.replace(/^Bearer\s+/i, ""));
+    if (payload && Number(payload.exp)) account.tokenExp = Number(payload.exp);
+  }
+  return account;
+}
+
+function createAccount(headers, source) {
+  var auth = normalizeAuth(getHeader(headers, "Authorization"));
+  var token = auth.replace(/^Bearer\s+/i, "");
+  var payload = decodeJwtPayload(token);
+  var now = new Date().toISOString();
+  return {
+    accountKey: accountKeyFromAuth(auth),
+    headers: headers || { Authorization: auth },
+    mallId: DEFAULT_MALL_ID,
+    latitude: null,
+    longitude: null,
+    tokenExp: payload && Number(payload.exp) ? Number(payload.exp) : null,
+    capturedAt: now,
+    tokenSource: source || "",
+    version: SCRIPT_VERSION,
+    tokenChangedAt: now,
+    tokenChangedCount: 1,
+    tokenNotifyAt: 0,
+    lastCheck: null,
+    lastSignDate: "",
+    lastStats: null,
+    lastMode: "",
+    lastResult: "",
+    lastNotifyDate: "",
+    notifiedAt: "",
+    lastRunAt: ""
+  };
+}
+
+function accountKeyFromAuth(auth) {
+  var token = normalizeAuth(auth).replace(/^Bearer\s+/i, "");
+  var payload = decodeJwtPayload(token);
+  if (payload && payload.sub != null && String(payload.sub).trim()) {
+    return "sub:" + String(payload.sub).trim();
+  }
+  return "token:" + token;
+}
+
+function findAccountIndexByKey(accounts, key) {
+  if (!key) return -1;
+  for (var i = 0; i < accounts.length; i++) {
+    if (accounts[i] && accounts[i].accountKey === key) return i;
+  }
+  return -1;
+}
+
+function findAccountIndexByAuth(accounts, auth) {
+  var normalized = normalizeAuth(auth);
+  if (!normalized) return -1;
+  var key = accountKeyFromAuth(normalized);
+  var index = findAccountIndexByKey(accounts, key);
+  if (index >= 0) return index;
+  for (var i = 0; i < accounts.length; i++) {
+    var current = normalizeAuth(getHeader(accounts[i] && accounts[i].headers, "Authorization"));
+    if (current && current === normalized) return i;
+  }
+  return -1;
+}
+
+function findOrCreateAccount(state, auth, source) {
+  auth = normalizeAuth(auth);
+  var index = findAccountIndexByAuth(state.accounts, auth);
+  if (index >= 0) return state.accounts[index];
+  var account = createAccount({ Authorization: auth }, source);
+  state.accounts.push(account);
+  return account;
+}
+
+function accountLabel(state, account) {
+  var index = state && state.accounts ? state.accounts.indexOf(account) : -1;
+  return index >= 0 ? "账号" + (index + 1) : "账号";
+}
+
+function detectCheckinMode(data) {
+  if (!data || typeof data !== "object") return "";
+  var conditions = Array.isArray(data.conditions) ? data.conditions : [];
+  var conditionMap = {};
+  for (var c = 0; c < conditions.length; c++) {
+    conditionMap[String(conditions[c])] = true;
+  }
+  var daodian = false;
+  function checkExtras(list) {
+    if (!Array.isArray(list)) return;
+    for (var i = 0; i < list.length; i++) {
+      var item = list[i] || {};
+      if (conditionMap[String(item.condition)] === true) daodian = true;
+    }
+  }
+  checkExtras(data.coupon_extras);
+  checkExtras(data.point_extras);
+  if (Number(data.to_shop_extra) > 0) daodian = true;
+  return daodian ? "daodian" : "";
 }
 
 function writeState(state) {
   if (typeof $persistentStore === "undefined" || !$persistentStore) return false;
   try {
-    return $persistentStore.write(JSON.stringify(state), STATE_KEY) !== false;
+    var payload = {
+      version: SCRIPT_VERSION,
+      accounts: state && Array.isArray(state.accounts) ? state.accounts : []
+    };
+    return $persistentStore.write(JSON.stringify(payload), STATE_KEY) !== false;
   } catch (e) {
     log("写入状态失败：" + e);
     return false;

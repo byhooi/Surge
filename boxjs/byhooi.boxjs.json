@@ -599,6 +599,10 @@
     {
       "id": "byhooi_baisheng_sign",
       "name": "百晟广场签到",
+      "icons": [
+        "https://raw.githubusercontent.com/byhooi/Surge/main/icon/bs.png",
+        "https://raw.githubusercontent.com/byhooi/Surge/main/icon/bs.png"
+      ],
       "author": "@byhooi",
       "repo": "https://github.com/byhooi/Surge",
       "keys": [
@@ -624,6 +628,10 @@
     {
       "id": "byhooi_mixpark_sign",
       "name": "钧濠商场签到",
+      "icons": [
+        "https://raw.githubusercontent.com/byhooi/Surge/main/icon/mixpark.png",
+        "https://raw.githubusercontent.com/byhooi/Surge/main/icon/mixpark.png"
+      ],
       "author": "@byhooi",
       "repo": "https://github.com/byhooi/Surge",
       "keys": [
@@ -649,6 +657,10 @@
     {
       "id": "byhooi_syed_sign",
       "name": "深业签到",
+      "icons": [
+        "https://raw.githubusercontent.com/byhooi/Surge/main/icon/sysc.png",
+        "https://raw.githubusercontent.com/byhooi/Surge/main/icon/sysc.png"
+      ],
       "author": "@byhooi",
       "repo": "https://github.com/byhooi/Surge",
       "keys": [

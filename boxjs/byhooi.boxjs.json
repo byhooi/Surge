@@ -19,8 +19,7 @@
       ],
       "descs_html": [
         "<h4 align=\"center\">京东 Cookie 同步到青龙面板</h4>",
-        "<p style=\"text-align: center;\">💡 支持获取新 Cookie 时自动同步（需配置青龙信息并开启自动同步），也可点击下方按钮手动触发同步</p>",
-        "<h4 align=\"center\">使用说明请查看 <a href=\"https://github.com/byhooi/Surge/tree/main/boxjs\">GitHub 文档</a></h4>"
+        "<p style=\"text-align: center;\">获取新 Cookie 后自动同步，也可点击下方按钮手动触发。<a href=\"https://github.com/byhooi/Surge/tree/main/boxjs\">使用说明</a></p>"
       ],
       "settings": [
         {
@@ -93,9 +92,8 @@
         "ql_token_expires"
       ],
       "descs_html": [
-        "<h4 align=\"center\">手动将 BoxJS 中的京东 WSKEY 同步到青龙面板</h4>",
-        "<p style=\"text-align: center;\">⚠️ 注意:此功能为手动同步,需在获取 WSKEY 后点击下方按钮触发同步</p>",
-        "<h4 align=\"center\">使用说明请查看 <a href=\"https://github.com/byhooi/Surge/tree/main/boxjs\">GitHub 文档</a></h4>"
+        "<h4 align=\"center\">京东 WSKEY 同步到青龙面板</h4>",
+        "<p style=\"text-align: center;\">仅手动同步：获取 WSKEY 后点击下方按钮触发。<a href=\"https://github.com/byhooi/Surge/tree/main/boxjs\">使用说明</a></p>"
       ],
       "settings": [
         {
@@ -160,7 +158,7 @@
       ],
       "descs_html": [
         "<h4 align=\"center\">配置 Script/VideoUrl.js 的判定阈值</h4>",
-        "<p>统计记录由脚本写入本地存储 <code>videourl_logs</code>，供捷径读取，不在此展示。</p>"
+        "<p>统计记录写入本地存储 <code>videourl_logs</code>，供捷径读取。</p>"
       ],
       "settings": [
         {
@@ -199,9 +197,8 @@
         "tuhu_token"
       ],
       "descs_html": [
-        "<h4 align=\"center\">管理途虎养车捕获的 Token</h4>",
-        "<p>脚本会自动写入持久化存储，也可以在此手动更新 Token。</p>",
-        "<p>模块与脚本已移至单独私密 Gist，请使用单独提供的模块链接；BoxJS 仍保留 Token 状态，手动运行请在 Surge 中执行对应模块。</p>"
+        "<h4 align=\"center\">途虎养车 Token 管理</h4>",
+        "<p>脚本自动写入，也可在此手动更新。</p>"
       ],
       "settings": [
         {
@@ -235,9 +232,7 @@
         "byhooi_naixue_sign_key"
       ],
       "descs_html": [
-        "<p>安装 naixue_sign.sgmodule 后，在微信中打开奈雪点单小程序“我的 - 签到”页面即可捕获 accessToken 与门店参数，默认每日 9:15 自动签到。</p>",
-        "<p>签到签名在本地按小程序前端算法重新计算，不需要重放抓包请求。store 中含凭证，请勿分享；清空为 {} 可移除，重新打开小程序即可再次抓取。</p>",
-        "<p>模块与脚本已移至单独私密 Gist，请使用单独提供的模块链接；BoxJS 仍保留账号状态，手动运行请在 Surge 中执行对应模块。</p>"
+        "<p>微信打开奈雪点单小程序「我的 - 签到」页自动捕获凭证，每日 9:15 自动签到。清空为 {} 可重新抓取。</p>"
       ],
       "settings": [
         {
@@ -273,9 +268,7 @@
         "byhooi_lggov_lock"
       ],
       "descs_html": [
-        "<p>安装 lggov_sign.sgmodule 后，逐个登录或切换读者证并进入“我的”页面。账号按读者证号独立保存，默认每日 8:20 签到、每 12 小时尝试续期。</p>",
-        "<p>Token 已观察到的有效窗口约 16 小时 40 分钟，续期不能保证永久有效。失效时重新登录捕获。账号 JSON 含登录凭证，请勿分享；enabled 改为 false 可停用，删除整个账号对象可移除。</p>",
-        "<p>模块与脚本已移至单独私密 Gist，请使用单独提供的模块链接；BoxJS 仍保留账号状态，手动运行请在 Surge 中执行对应模块。</p>"
+        "<p>逐个登录读者证并进入「我的」页面，账号按读者证号保存；每日 8:20 签到、每 12 小时续期。Token 失效后重新登录即可。</p>"
       ],
       "settings": [
         {
@@ -341,10 +334,7 @@
         "byhooi_honda_account"
       ],
       "descs_html": [
-        "<p>安装 honda_sign.sgmodule 后使用。网关已强制「新鲜时间戳 + SHA512 签名」，旧抓包重放会返回 1121/174/178，所以本脚本不再重放抓包，而是用官方 H5 的 appid/appkey 自行签名。</p>",
-        "<p>首次登录：填手机号 → 运行「登录 / 签到」脚本收取验证码 → 把验证码填进「短信验证码」再运行一次。验证码用完自动清空，Token 与 uuid 保存在「账号数据」里。</p>",
-        "<p>Token 失效（返回 1001/147）会自动清空并通知，手动运行一次即可重新获取验证码。清空「账号数据」可强制重新登录。请注意令牌与手机号属于个人凭证，不要外传。</p>",
-        "<p>模块与脚本已移至单独私密 Gist，请使用单独提供的模块链接；BoxJS 仍保留账号状态，手动运行请在 Surge 中执行对应模块。</p>"
+        "<p>填手机号 → 运行「登录 / 签到」收取验证码 → 填入「短信验证码」再运行一次。Token 失效会通知，重新登录即可。</p>"
       ],
       "settings": [
         {
@@ -386,11 +376,7 @@
         "byhooi_yinli_plazas"
       ],
       "descs_html": [
-        "<p>安装 yinli_sign.sgmodule 后，在微信里打开一次「印享星」（印力）小程序任意页面，脚本会抓到 token、会员号与商场代码，之后定时自动签到（默认 8-20 点每 2 小时检查一次，当天已签会自动跳过）。</p>",
-        "<p>签到记录跨商场共享（每天只能签一次）。默认签龙城万科里（签到奖励 5 分）；深圳另一个有活动的商场是坂田万科广场，想换/比较就去「候选商场」里填，脚本会查各自的当日奖励并签积分多的那个。</p>",
-        "<p>2026-12-29 已从印享星小程序 wxapkg 还原出签名（HMAC-SHA256）与 AES-128-CBC 加密算法，脚本会按小程序同款格式签名并加密请求体。token 有效期约 7 天，过期会通知重新抓取。</p>",
-        "<p>store 中含 token 等凭证，请勿分享；清空为 {} 后重新打开小程序即可再次抓取。</p>",
-        "<p>模块与脚本已移至单独私密 Gist，请使用单独提供的模块链接；BoxJS 仍保留账号状态，手动运行请在 Surge 中执行对应模块。</p>"
+        "<p>微信打开一次「印享星」小程序自动捕获凭证，8-20 点每 2 小时检查签到。默认签龙城万科里，可在「候选商场」填写其他商场，脚本签当日积分最多的。Token 约 7 天过期，重新打开小程序即可。</p>"
       ],
       "settings": [
         {
@@ -422,11 +408,7 @@
         "byhooi_anyrouter_last_result"
       ],
       "descs_html": [
-        "<p>安装 anyrouter_sign.sgmodule 后，在已信任 Surge 证书的设备上登录 anyrouter.top，打开「个人设置」或刷新控制台，脚本会校验 <code>/api/user/auth/refresh</code> 与 <code>/api/user/self</code> 的响应并保存账号（最多 10 个），默认每日 9:30 自动签到。</p>",
-        "<p>站点 v1.0.0-rc.52 起改为「刷新凭证换 access_token」：长期保存 <code>new_api_refresh</code> cookie，access_token 只有 15 分钟，脚本会自动续期并把服务端轮换后的新值写回。</p>",
-        "<p>签到走 <code>POST /api/user/checkin</code>，先查 <code>GET /api/user/checkin?month=</code> 判断今日是否已签；遇到阿里云 WAF 动态验证会在本地解出 cookie 后重试，不执行下发脚本。凭证含 refresh，请勿分享。</p>",
-        "<p>每次签到结束会把结果写入「最近一次签到结果」，通知被划掉也能在 BoxJS 里回看。</p>",
-        "<p>模块与脚本已移至单独私密 Gist，请使用单独提供的模块链接；BoxJS 仍保留账号状态，手动运行请在 Surge 中执行对应模块。</p>"
+        "<p>登录并打开「个人设置」或刷新控制台自动保存账号，每日 9:30 自动签到。签到结果可在「最近一次签到结果」回看。</p>"
       ],
       "settings": [
         {
@@ -466,9 +448,7 @@
         "byhooi_pptc_state"
       ],
       "descs_html": [
-        "<p>安装 pptc_sign.sgmodule 后，在微信中打开一次「PP停车」小程序任意页面，脚本会接住请求里的 <code>Authorization: Bearer</code> token，默认每日 9:10 与 21:10 自动签到。</p>",
-        "<p>签到走 <code>GET /rest/2.0/bonus/reward/acquire</code>，先查 <code>task/status</code> 判断当日是否已签（<code>cycle[].progress &gt; 0</code> 视为已签），已签就跳过，不重复提交。</p>",
-        "<p>token 由微信登录通道下发、不经过 HTTPS，脚本无法自行获取；响应头也不下发新 token（2026-12-05 抓包确认），<strong>无法自动续期</strong>。失效时会通知「凭证已失效」，重新打开一次小程序即可自动续上。state 里的 <code>lastTokenLifeHours</code> 可看出上一代 token 活了多久。store 中含 token，请勿分享。</p>"
+        "<p>微信打开一次「PP停车」小程序自动捕获 token，每日 9:10 与 21:10 自动签到。Token 失效后重新打开小程序即可。</p>"
       ],
       "settings": [
         {
@@ -498,10 +478,7 @@
         "byhooi_pagoda_state"
       ],
       "descs_html": [
-        "<p>安装 pagoda_sign.sgmodule 后，在微信中打开一次「百果园」小程序任意页面，脚本会接住请求里的 <code>userToken</code> 与会员参数，默认每日 9:20 与 21:20 自动签到。</p>",
-        "<p>签到走 <code>GET /api/v1/wxmini/signIn/customer/{customerId}</code>，先查 <code>GET /api/v1/wxmini/signIn/detail/{customerId}</code> 判断当日是否已签（<code>signInStatus &gt; 0</code> 视为已签），已签就跳过，不重复提交。</p>",
-        "<p>抓包确认 <code>userToken</code> 为 64 位非 JWT 串，且业务接口响应头不下发新 token；失效时会通知「凭证已失效」，重新打开一次小程序即可自动续上。store 中含凭证与会员信息，请勿分享。</p>",
-        "<p>模块与脚本已移至单独私密 Gist，请使用单独提供的模块链接；BoxJS 仍保留账号状态，手动运行请在 Surge 中执行对应模块。</p>"
+        "<p>微信打开一次「百果园」小程序自动捕获凭证，每日 9:20 与 21:20 自动签到。凭证失效后重新打开小程序即可。</p>"
       ],
       "settings": [
         {
@@ -534,9 +511,7 @@
         "Ninebot.LastResult"
       ],
       "descs_html": [
-        "<p>安装 ninebot.sgmodule 后默认每日 08:08 签到。已迁移的账号无需重新添加。首次使用或凭证失效时，在九号出行 App 打开对应账号的签到页。</p>",
-        "<p>定时与手动签到共用下方开关。当天已签会跳过签到，开启自动开盲盒后仍会检查待开盲盒。账号列表含登录凭证，请勿分享或截图。</p>",
-        "<p>模块与脚本已移至单独私密 Gist，请使用单独提供的模块链接；BoxJS 仍保留账号状态，手动运行请在 Surge 中执行对应模块。</p>"
+        "<p>九号出行 App 打开签到页即可捕获凭证，每日 08:08 自动签到，当天已签自动跳过。</p>"
       ],
       "settings": [
         {
@@ -575,10 +550,7 @@
         "byhooi_tongcheng_state"
       ],
       "descs_html": [
-        "<p>安装 tongcheng_sign.sgmodule 后，在微信打开同程旅行小程序并进入“签到”页面一次，脚本会自动捕获登录凭证；默认每天 8:21 自动签到。</p>",
-        "<p>签到前先查今日状态，已签到不会重复提交，提交后会复查服务端状态并显示本次获得的里程。小程序每次重新登录下发的新凭证也会被自动捕获续期。</p>",
-        "<p>签到成功后会自动开始小程序里的火车票查询任务（不代做任务、不领奖励）；凭证只保存在本机持久化存储中，不会上传。</p>",
-        "<p>模块与脚本已移至单独私密 Gist，请使用单独提供的模块链接；BoxJS 仍保留账号状态，手动运行请在 Surge 中执行对应模块。</p>"
+        "<p>微信打开同程旅行小程序「签到」页一次自动捕获凭证，每日 8:21 自动签到。签到后会自动开始火车票查询任务（不代做任务、不领奖励）。</p>"
       ],
       "settings": [
         {
@@ -609,9 +581,7 @@
         "byhooi_baisheng_state"
       ],
       "descs_html": [
-        "<p>安装 baisheng_sign.sgmodule 后，在微信打开百晟广场小程序并进入 VIP 会员页一次，脚本会自动捕获登录态；默认每天 8-20 点每 4 小时查询并签到。</p>",
-        "<p>签到前先查今日状态，已签到不会重复提交；提交后会复查状态并显示本次获得积分与当前积分。登录态只保存在本机持久化存储中，不会上传。小程序在微信内重新登录后会通过 getSessionKeyAndOpenid 下发新登录态，模块会自动接住；在微信外无法调用 wx.login，因此不能完全自动续期。</p>",
-        "<p>模块与脚本已移至单独私密 Gist，请使用单独提供的模块链接；BoxJS 仍保留账号状态，手动运行请在 Surge 中执行对应模块。</p>"
+        "<p>微信打开百晟广场小程序 VIP 会员页一次自动捕获登录态，8-20 点每 4 小时签到。登录态失效后重新打开小程序即可。</p>"
       ],
       "settings": [
         {
@@ -638,9 +608,7 @@
         "byhooi_mixpark_state"
       ],
       "descs_html": [
-        "<p>安装 mixpark.sgmodule 后，在微信打开钧濠商场小程序并进入签到页/会员页一次，脚本会自动捕获登录令牌与商场上下文请求头；默认每天 8:02 自动签到。</p>",
-        "<p>签到前先查本月签到记录，当天已签到不会重复提交；签到成功后显示连续签到天数。令牌只保存在本机持久化存储中，不会上传。小程序每次打开会重新登录并下发新 accessToken，模块会自动接住；在微信外无法调用 wx.login，因此令牌过期后需要重新打开小程序一次。</p>",
-        "<p>模块与脚本已移至单独私密 Gist，请使用单独提供的模块链接；BoxJS 仍保留账号状态，手动运行请在 Surge 中执行对应模块。</p>"
+        "<p>微信打开钧濠商场小程序签到页/会员页一次自动捕获令牌，每日 8:02 自动签到。令牌过期后重新打开小程序即可。</p>"
       ],
       "settings": [
         {
@@ -667,8 +635,8 @@
         "byhooi_syed_state"
       ],
       "descs_html": [
-        "<p>请使用单独提供的模块链接安装深业签到，手动运行请在 Surge 中执行「深业签到」。同一设备上已保存的账号状态可继续使用，不必重新抓取。首次设置时，在微信打开深业深悦荟小程序并进入签到页/会员页一次，脚本会自动捕获登录令牌和 mallId；首次无有效坐标时才记录手动签到时的经纬度，已有到店坐标不会被覆盖。默认每天 8:08 自动签到。如旧模块仍在运行请停用旧模块避免重复签到。</p>",
-        "<p>账号数量不限；每个账号可在下方「令牌与签到状态」JSON 里直接修改 nickname 字段作为显示名，留空时显示账号1、账号2……。手动填写的 nickname 不会被后续捕获覆盖。若会员信息响应里没有昵称，直接在状态里手动填写即可。脚本按解包小程序还原 HMAC-SHA256 签名，每次请求重新生成 X-ZHIMA-* 头，不重放旧请求；支持普通签到和到店签到（同一 checkInRecord 接口，脚本使用捕获/迁移的经纬度，并按 checkInForm 的 to_shop_extra/conditions 在通知里显示到店签到成功或签到成功）。账号已有非零经纬度时，后续 /checkInRecord 请求不会覆盖，保留旧模块迁移的到店坐标；只有首次无有效坐标时才记录手动签到请求中的经纬度。签到前先查今日状态，已签到不会重复提交。令牌只保存在本机持久化存储中，不会上传。小程序每次登录会通过 wx.login 获取 code 调 storeAppUser 换 access_token，模块会自动接住；在微信外无法调用 wx.login，因此令牌过期后需要重新打开小程序一次。</p>"
+        "<p>微信打开深业深悦荟小程序签到页/会员页一次自动捕获令牌，每日 8:08 自动签到，支持到店签到。令牌过期后重新打开小程序即可。</p>",
+        "<p>多账号显示名可在「令牌与签到状态」JSON 里改 <code>nickname</code>。</p>"
       ],
       "settings": [
         {

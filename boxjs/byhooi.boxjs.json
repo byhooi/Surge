@@ -625,6 +625,10 @@
     {
       "id": "byhooi_mallcoo_sign",
       "name": "猫酷签到",
+      "icons": [
+        "https://raw.githubusercontent.com/byhooi/Surge/main/icon/mallcoo.png",
+        "https://raw.githubusercontent.com/byhooi/Surge/main/icon/mallcoo.png"
+      ],
       "author": "@byhooi",
       "repo": "https://github.com/byhooi/Surge",
       "keys": [
